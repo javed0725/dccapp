@@ -2,4 +2,4 @@
 - [Vercel ESM verification](vercel-esm-verification.md) — verify the emitted, unbundled backend graph; bundled smoke tests hide Node ESM import-resolution failures.
 - [Bengali PDF shaping](bengali-pdf-shaping.md) — embedded Unicode fonts alone do not shape Bengali; use an OpenType engine and verify conjunct glyph substitution.
 - [Shared external database](shared-external-database.md) — production includes unrelated tables; restrict approved migrations to reviewed app-owned changes.
-- [Vercel dependency compatibility](vercel-zod-compat.md) — Vercel's Babel builder may parse transitive declaration files; inspect actual package export conditions and locked versions.
+- [Vercel dependency compatibility](vercel-zod-compat.md) — Prebundle the API handler and verify PDF libraries and filesystem assets are included in the function.
