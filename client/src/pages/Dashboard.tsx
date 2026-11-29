@@ -15,6 +15,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Input } from "@/components/ui/input";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
+import { calculateGlobalCurrentBalance } from "@shared/financial-balance";
 
 const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const MONTHS_FULL = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -211,13 +212,8 @@ export default function Dashboard() {
     };
   }).filter(m => m.hasData).reverse();
 
-  // Current Balance = most recent month that has cleared deposits − that month's expenses.
-  // Skips months with only income entries but no cleared deposits yet (e.g. current month).
-  // Example: April deposits (৳112,480) − April expenses (৳38,795) = ৳73,685.
-  const latestMonthWithDeposits = monthlyData.find(m => m.totalDeposits > 0);
-  const currentBalance = latestMonthWithDeposits
-    ? (latestMonthWithDeposits.totalDeposits - latestMonthWithDeposits.totalExpense)
-    : 0;
+  // Current Balance is the all-time cash position, independent of billing months.
+  const currentBalance = calculateGlobalCurrentBalance(deposits ?? [], expenses ?? []);
   const batchStats = batches?.map(batch => ({
     ...batch,
     studentCount: students?.filter(s => s.batchId === batch.id && s.isActive !== false).length || 0,

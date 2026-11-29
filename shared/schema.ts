@@ -220,6 +220,16 @@ export const collectionTracking = pgTable("collection_tracking", {
   lastResetAt: timestamp("last_reset_at").defaultNow(),
 });
 
+export const collectionClearEvents = pgTable("collection_clear_events", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id").references(() => users.id).notNull(),
+  amount: integer("amount").notNull(),
+  depositId: integer("deposit_id").notNull(),
+  previousLastResetAt: timestamp("previous_last_reset_at"),
+  clearedAt: timestamp("cleared_at").defaultNow().notNull(),
+  undoneAt: timestamp("undone_at"),
+});
+
 // ZKTeco device punch log — one row per raw punch event received from the device.
 // (deviceUserId, punchTime) forms the natural deduplication key.
 export const zktecoLogs = pgTable("zkteco_logs", {
@@ -235,6 +245,7 @@ export type ModelTestDraft = typeof modelTestDrafts.$inferSelect;
 export type InsertModelTestDraft = typeof modelTestDrafts.$inferInsert;
 export type Notification = typeof notifications.$inferSelect;
 export type CollectionTracking = typeof collectionTracking.$inferSelect;
+export type CollectionClearEvent = typeof collectionClearEvents.$inferSelect;
 export type ZktecoLog = typeof zktecoLogs.$inferSelect;
 export type InsertZktecoLog = typeof zktecoLogs.$inferInsert;
 

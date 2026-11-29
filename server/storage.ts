@@ -1,7 +1,7 @@
 import { db } from "./db.js";
 import { 
   incomes, expenses, deposits, batches, admissionOptions, subjectMasterList, students, users, results, modelTestDrafts, notifications, siteSettings,
-  collectionTracking, attendance, zktecoLogs, classRoutines,
+  collectionTracking, collectionClearEvents, attendance, zktecoLogs, classRoutines,
   type Income, type InsertIncome, 
   type Expense, type InsertExpense,
   type Deposit, type InsertDeposit,
@@ -15,6 +15,7 @@ import {
   type ModelTestSubject,
   type Notification,
   type CollectionTracking,
+  type CollectionClearEvent,
   type Attendance, type InsertAttendance,
   type ZktecoLog, type InsertZktecoLog,
   type ClassRoutine, type InsertClassRoutine,
@@ -111,9 +112,17 @@ export interface IStorage {
 
   // Collection Tracking
   getCollectionByUserId(userId: number): Promise<CollectionTracking | undefined>;
-  getAllCollections(): Promise<(CollectionTracking & { user: Omit<User, "password"> })[]>;
+  getAllCollections(): Promise<(CollectionTracking & { user: Omit<User, "password">; undoAvailable: boolean })[]>;
   addToCollection(userId: number, amount: number): Promise<CollectionTracking>;
-  resetCollection(userId: number): Promise<CollectionTracking>;
+  clearCollection(userId: number, month: string): Promise<{
+    collection: CollectionTracking;
+    deposit: Deposit;
+    event: CollectionClearEvent;
+  }>;
+  undoCollectionClear(userId: number): Promise<{
+    collection: CollectionTracking;
+    restoredAmount: number;
+  }>;
 
   // ZKTeco Logs
   syncZktecoLogs(logs: InsertZktecoLog[]): Promise<{ inserted: number; duplicates: number }>;
@@ -317,24 +326,53 @@ export class DatabaseStorage implements IStorage {
   }
 
   async createIncome(insertIncome: InsertIncome & { recordedBy?: number, addedBy?: string }): Promise<Income> {
-    const [income] = await db.insert(incomes).values({
-      ...insertIncome,
-      status: "Pending"
-    }).returning();
-    return income;
+    return db.transaction(async (tx) => {
+      const collectorId = insertIncome.receivedByUserId ?? insertIncome.recordedBy;
+      if (collectorId) {
+        await tx.insert(collectionTracking)
+          .values({
+            userId: collectorId,
+            runningCollection: insertIncome.amount,
+            lastResetAt: null,
+          })
+          .onConflictDoUpdate({
+            target: collectionTracking.userId,
+            set: {
+              runningCollection: sql`${collectionTracking.runningCollection} + ${insertIncome.amount}`,
+            },
+          });
+      }
+
+      const [income] = await tx.insert(incomes).values({
+        ...insertIncome,
+        status: "Pending",
+      }).returning();
+      return income;
+    });
   }
 
   async deleteIncome(id: number): Promise<void> {
-    const [income] = await db.select().from(incomes).where(eq(incomes.id, id));
-    const collectorId = income?.receivedByUserId ?? income?.recordedBy;
-    if (income && collectorId && income.amount) {
-      const [existing] = await db.select().from(collectionTracking).where(eq(collectionTracking.userId, collectorId));
-      if (existing) {
-        const newTotal = Math.max(0, Number(existing.runningCollection) - Number(income.amount));
-        await db.update(collectionTracking).set({ runningCollection: newTotal }).where(eq(collectionTracking.userId, collectorId));
+    await db.transaction(async (tx) => {
+      const [income] = await tx.select().from(incomes).where(eq(incomes.id, id)).for("update");
+      if (!income) return;
+
+      const collectorId = income.receivedByUserId ?? income.recordedBy;
+      if (collectorId && income.amount) {
+        const [existing] = await tx.select().from(collectionTracking)
+          .where(eq(collectionTracking.userId, collectorId))
+          .for("update");
+        const isInPendingPeriod = existing
+          && (!existing.lastResetAt || income.date >= existing.lastResetAt);
+        if (existing && isInPendingPeriod) {
+          const newTotal = Math.max(0, Number(existing.runningCollection) - Number(income.amount));
+          await tx.update(collectionTracking)
+            .set({ runningCollection: newTotal })
+            .where(eq(collectionTracking.userId, collectorId));
+        }
       }
-    }
-    await db.delete(incomes).where(eq(incomes.id, id));
+
+      await tx.delete(incomes).where(eq(incomes.id, id));
+    });
   }
 
   async updateIncomeStatus(id: number, status: string): Promise<Income> {
@@ -597,69 +635,141 @@ export class DatabaseStorage implements IStorage {
     return row;
   }
 
-  async getAllCollections(): Promise<(CollectionTracking & { user: Omit<User, "password"> })[]> {
+  async getAllCollections(): Promise<(CollectionTracking & { user: Omit<User, "password">; undoAvailable: boolean })[]> {
     const rows = await db.select().from(collectionTracking);
+    const clearEvents = await db.select().from(collectionClearEvents)
+      .orderBy(desc(collectionClearEvents.clearedAt), desc(collectionClearEvents.id));
     const allTeachers = await db
       .select()
       .from(users)
       .where(eq(users.role, "teacher"))
       .orderBy(asc(users.id));
+    const latestClearByUser = new Map<number, CollectionClearEvent>();
+    for (const event of clearEvents) {
+      if (!latestClearByUser.has(event.userId)) latestClearByUser.set(event.userId, event);
+    }
+    const latestDepositIds = Array.from(latestClearByUser.values()).map((event) => event.depositId);
+    const existingDepositRows = latestDepositIds.length
+      ? await db.select({ id: deposits.id }).from(deposits).where(inArray(deposits.id, latestDepositIds))
+      : [];
+    const existingDepositIds = new Set(existingDepositRows.map((deposit) => deposit.id));
 
     // Return one entry per teacher — fall back to 0 for those with no row yet
     return allTeachers.map((teacher) => {
       const { password: _p, ...safeUser } = teacher;
       const row = rows.find((r) => r.userId === teacher.id);
+      const latestClear = latestClearByUser.get(teacher.id);
       return {
         id: row?.id ?? 0,
         userId: teacher.id,
         runningCollection: row?.runningCollection ?? 0,
         lastResetAt: row?.lastResetAt ?? null,
         user: safeUser as Omit<User, "password">,
+        undoAvailable: Boolean(
+          row
+          && latestClear
+          && !latestClear.undoneAt
+          && existingDepositIds.has(latestClear.depositId)
+          && row.lastResetAt?.getTime() === latestClear.clearedAt.getTime()
+        ),
       };
     });
   }
 
   async addToCollection(userId: number, amount: number): Promise<CollectionTracking> {
-    const [existing] = await db
-      .select()
-      .from(collectionTracking)
-      .where(eq(collectionTracking.userId, userId));
-    if (existing) {
-      const newTotal = existing.runningCollection + amount;
-      const [updated] = await db
-        .update(collectionTracking)
-        .set({ runningCollection: newTotal })
-        .where(eq(collectionTracking.userId, userId))
-        .returning();
-      return updated;
-    } else {
-      const [created] = await db
-        .insert(collectionTracking)
-        .values({ userId, runningCollection: amount })
-        .returning();
-      return created;
-    }
+    const [updated] = await db.insert(collectionTracking)
+      .values({ userId, runningCollection: amount, lastResetAt: null })
+      .onConflictDoUpdate({
+        target: collectionTracking.userId,
+        set: {
+          runningCollection: sql`${collectionTracking.runningCollection} + ${amount}`,
+        },
+      })
+      .returning();
+    return updated;
   }
 
-  async resetCollection(userId: number): Promise<CollectionTracking> {
-    const [existing] = await db
-      .select()
-      .from(collectionTracking)
-      .where(eq(collectionTracking.userId, userId));
-    if (existing) {
-      const [updated] = await db
-        .update(collectionTracking)
-        .set({ runningCollection: 0, lastResetAt: new Date() })
+  async clearCollection(userId: number, month: string): Promise<{
+    collection: CollectionTracking;
+    deposit: Deposit;
+    event: CollectionClearEvent;
+  }> {
+    return db.transaction(async (tx) => {
+      const [existing] = await tx.select().from(collectionTracking)
+        .where(eq(collectionTracking.userId, userId))
+        .for("update");
+      const amount = Number(existing?.runningCollection ?? 0);
+      if (!existing || amount <= 0) {
+        throw new Error("There is no pending collection to clear.");
+      }
+
+      const [teacher] = await tx.select().from(users).where(eq(users.id, userId));
+      const teacherName = teacher?.name || teacher?.username || `Teacher #${userId}`;
+      const clearedAt = new Date();
+      const [deposit] = await tx.insert(deposits).values({
+        description: `Collection - ${teacherName}`,
+        amount,
+        month,
+        date: clearedAt,
+      }).returning();
+      const [collection] = await tx.update(collectionTracking)
+        .set({ runningCollection: 0, lastResetAt: clearedAt })
         .where(eq(collectionTracking.userId, userId))
         .returning();
-      return updated;
-    } else {
-      const [created] = await db
-        .insert(collectionTracking)
-        .values({ userId, runningCollection: 0, lastResetAt: new Date() })
+      const [event] = await tx.insert(collectionClearEvents).values({
+        userId,
+        amount,
+        depositId: deposit.id,
+        previousLastResetAt: existing.lastResetAt,
+        clearedAt,
+      }).returning();
+      return { collection, deposit, event };
+    });
+  }
+
+  async undoCollectionClear(userId: number): Promise<{
+    collection: CollectionTracking;
+    restoredAmount: number;
+  }> {
+    return db.transaction(async (tx) => {
+      const [latestClear] = await tx.select().from(collectionClearEvents)
+        .where(eq(collectionClearEvents.userId, userId))
+        .orderBy(desc(collectionClearEvents.clearedAt), desc(collectionClearEvents.id))
+        .limit(1)
+        .for("update");
+      if (!latestClear || latestClear.undoneAt) {
+        throw new Error("There is no recent collection clear to undo.");
+      }
+
+      const [current] = await tx.select().from(collectionTracking)
+        .where(eq(collectionTracking.userId, userId))
+        .for("update");
+      if (!current || current.lastResetAt?.getTime() !== latestClear.clearedAt.getTime()) {
+        throw new Error("This clear can no longer be undone because the collection changed.");
+      }
+
+      const [deposit] = await tx.select().from(deposits)
+        .where(eq(deposits.id, latestClear.depositId))
+        .for("update");
+      if (!deposit || Number(deposit.amount) !== Number(latestClear.amount)) {
+        throw new Error("The hand-over entry is no longer available to reverse.");
+      }
+
+      const restoredAmount = Number(current.runningCollection) + Number(latestClear.amount);
+      await tx.delete(deposits).where(eq(deposits.id, latestClear.depositId));
+      const [collection] = await tx.update(collectionTracking)
+        .set({
+          runningCollection: restoredAmount,
+          lastResetAt: latestClear.previousLastResetAt,
+        })
+        .where(eq(collectionTracking.userId, userId))
         .returning();
-      return created;
-    }
+      await tx.update(collectionClearEvents)
+        .set({ undoneAt: new Date() })
+        .where(eq(collectionClearEvents.id, latestClear.id));
+
+      return { collection, restoredAmount };
+    });
   }
   // Attendance
   async upsertAttendance(data: { date: string; batchId: number; teacherId: number | null; subject?: string; academicGroup?: string; shift?: string; absentStudentIds: number[]; totalStudents: number; }): Promise<Attendance> {

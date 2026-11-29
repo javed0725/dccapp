@@ -1,10 +1,8 @@
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { Bell, UserPlus, Wallet, FileCheck, CheckCheck, Banknote, RefreshCw, RotateCcw, ChevronDown } from "lucide-react";
+import { Bell, UserPlus, Wallet, FileCheck, CheckCheck, Banknote, RefreshCw, RotateCcw, Undo2, ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { formatDistanceToNow, format } from "date-fns";
 import { useToast } from "@/hooks/use-toast";
 import { MobileNav } from "@/components/Navigation";
@@ -97,19 +95,12 @@ type CollectionRow = {
   userId: number;
   runningCollection: number;
   lastResetAt: string | null;
+  undoAvailable: boolean;
   user: { id: number; name: string | null; username: string; teacherId: string | null };
-};
-
-type ClearTarget = {
-  userId: number;
-  amount: number;
-  name: string;
 };
 
 function CollectionSummaryPanel() {
   const { toast } = useToast();
-  const [clearTarget, setClearTarget] = useState<ClearTarget | null>(null);
-  const [selectedMonth, setSelectedMonth] = useState<string>(MONTHS[new Date().getMonth()]);
   const [expandedUserId, setExpandedUserId] = useState<number | null>(null);
 
   function toggleDetails(userId: number) {
@@ -126,40 +117,48 @@ function CollectionSummaryPanel() {
   });
 
   const resetMutation = useMutation({
-    mutationFn: ({ userId, month }: { userId: number; month: string }) =>
-      apiRequest("POST", `/api/collections/${userId}/reset`, { month }),
-    onSuccess: async (res, { userId }) => {
-      const data = await res.json().catch(() => null);
+    mutationFn: async ({ userId }: { userId: number }) => {
+      const res = await apiRequest("POST", `/api/collections/${userId}/reset`);
+      return res.json();
+    },
+    onSuccess: async (data, { userId }) => {
       queryClient.invalidateQueries({ queryKey: ["/api/collections"] });
       queryClient.invalidateQueries({ queryKey: ["/api/deposits"] });
       queryClient.invalidateQueries({ queryKey: ["/api/collections", userId, "details"] });
-      setExpandedUserId(null);
       const depositAmount = data?.deposit?.amount;
       const depositMonth = data?.deposit?.month;
       toast({
         title: "Collection cleared",
         description: depositAmount
-          ? `৳${depositAmount.toLocaleString()} recorded as income for ${depositMonth}.`
-          : "Balance reset to ৳0.",
+          ? `৳${depositAmount.toLocaleString()} handed over and added to the ${depositMonth} balance.`
+          : "The teacher's pending collection was reset.",
       });
-      setClearTarget(null);
     },
     onError: (err: Error) => {
       toast({ title: "Reset failed", description: err.message, variant: "destructive" });
-      setClearTarget(null);
     },
   });
 
-  function handleClearClick(col: CollectionRow) {
-    const displayName = col.user?.name || col.user?.username || `Teacher #${col.userId}`;
-    setClearTarget({ userId: col.userId, amount: col.runningCollection, name: displayName });
-    setSelectedMonth(MONTHS[new Date().getMonth()]);
-  }
-
-  function handleConfirmClear() {
-    if (!clearTarget) return;
-    resetMutation.mutate({ userId: clearTarget.userId, month: selectedMonth });
-  }
+  const undoMutation = useMutation({
+    mutationFn: async ({ userId }: { userId: number }) => {
+      const res = await apiRequest("POST", `/api/collections/${userId}/undo`);
+      return res.json();
+    },
+    onSuccess: async (data, { userId }) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/collections"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/deposits"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/collections", userId, "details"] });
+      setExpandedUserId(userId);
+      toast({
+        title: "Collection restored",
+        description: `৳${Number(data?.restoredAmount ?? 0).toLocaleString()} returned to the teacher's pending cash.`,
+      });
+    },
+    onError: (err: Error) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/collections"] });
+      toast({ title: "Undo failed", description: err.message, variant: "destructive" });
+    },
+  });
 
   const total = collections.reduce((sum, c) => sum + c.runningCollection, 0);
 
@@ -275,17 +274,33 @@ function CollectionSummaryPanel() {
                       ? format(new Date(col.lastResetAt), "dd MMM, h:mm a")
                       : "Never cleared"}
                   </p>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={col.runningCollection === 0 || resetMutation.isPending}
-                    onClick={() => handleClearClick(col)}
-                    data-testid={`button-reset-collection-${col.userId}`}
-                    className="h-6 w-6 p-0 rounded-md border-red-200 text-red-500 hover:bg-red-50 disabled:opacity-40 shrink-0"
-                    title="Clear — record as income"
-                  >
-                    <RotateCcw className="w-3 h-3" />
-                  </Button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {col.undoAvailable && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={undoMutation.isPending || resetMutation.isPending}
+                        onClick={() => undoMutation.mutate({ userId: col.userId })}
+                        data-testid={`button-undo-collection-${col.userId}`}
+                        className="h-7 px-1.5 rounded-md border-amber-300 text-amber-700 hover:bg-amber-50 dark:text-amber-300 dark:hover:bg-amber-950/40"
+                        title="Undo the latest hand-over"
+                      >
+                        <Undo2 className="w-3.5 h-3.5" />
+                        <span className="sr-only">Undo</span>
+                      </Button>
+                    )}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={col.runningCollection === 0 || resetMutation.isPending || undoMutation.isPending}
+                      onClick={() => resetMutation.mutate({ userId: col.userId })}
+                      data-testid={`button-reset-collection-${col.userId}`}
+                      className="h-7 w-7 p-0 rounded-md border-red-200 text-red-500 hover:bg-red-50 disabled:opacity-40 shrink-0"
+                      title="Clear — record hand-over"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                    </Button>
+                  </div>
                 </div>
               </div>
             );
@@ -293,45 +308,6 @@ function CollectionSummaryPanel() {
         </div>
       )}
 
-      {/* Confirmation dialog */}
-      <AlertDialog open={clearTarget !== null} onOpenChange={(open) => { if (!open) setClearTarget(null); }}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Clear Collection & Record Income</AlertDialogTitle>
-            <AlertDialogDescription asChild>
-              <div className="space-y-3 text-sm text-muted-foreground">
-                <p>
-                  This will record <span className="font-bold text-foreground">৳{clearTarget?.amount.toLocaleString()}</span> collected by <span className="font-bold text-foreground">{clearTarget?.name}</span> as official income, and reset their pending balance to ৳0.
-                </p>
-                <div className="space-y-1.5">
-                  <p className="font-semibold text-foreground">Select month for this income:</p>
-                  <Select value={selectedMonth} onValueChange={setSelectedMonth}>
-                    <SelectTrigger className="w-full" data-testid="select-clear-month">
-                      <SelectValue placeholder="Select month" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {MONTHS.map((m) => (
-                        <SelectItem key={m} value={m}>{m}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={handleConfirmClear}
-              disabled={resetMutation.isPending}
-              className="bg-emerald-600 hover:bg-emerald-700 text-white"
-              data-testid="button-confirm-clear"
-            >
-              {resetMutation.isPending ? "Recording..." : "Confirm & Record Income"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </div>
   );
 }

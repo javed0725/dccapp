@@ -36,6 +36,7 @@ import {
   resolveModelTestGroupScope,
   sameAcademicGroup,
 } from "../shared/model-test-results.js";
+import { getDhakaCalendarMonth } from "../shared/financial-balance.js";
 
 function removePassword<T extends { password?: string } | null | undefined>(user: T) {
   if (!user) return user;
@@ -917,13 +918,6 @@ export async function registerRoutes(
         recordedBy: recordedByUserId,
         addedBy: (req.user as any).username
       });
-
-      // Auto-update teacher's running collection
-      try {
-        await storage.addToCollection(receivedByUserId, input.amount);
-      } catch (collErr) {
-        console.error("[collection] addToCollection failed:", collErr);
-      }
 
       // Notification trigger: payment
       try {
@@ -2271,36 +2265,39 @@ export async function registerRoutes(
     }
   });
 
-  // POST /api/collections/:userId/reset — admin resets a teacher's balance and auto-creates a deposit
+  // POST /api/collections/:userId/reset — atomically hand over the teacher's pending collection.
   app.post("/api/collections/:userId/reset", async (req, res) => {
     if (!requireAdmin(req, res)) return;
     const userId = parseInt(req.params.userId, 10);
-    if (isNaN(userId)) return res.status(400).json({ message: "Invalid user id" });
+    if (!Number.isInteger(userId) || userId <= 0) return res.status(400).json({ message: "Invalid user id" });
     try {
-      const MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
-      const month: string = req.body?.month && MONTHS.includes(req.body.month)
-        ? req.body.month
-        : MONTHS[new Date().getMonth()];
-
-      const currentCollection = await storage.getCollectionByUserId(userId);
-      const amount = currentCollection?.runningCollection ?? 0;
-
-      let deposit = null;
-      if (amount > 0) {
-        const [teacher] = await db.select().from(users).where(eq(users.id, userId));
-        const teacherName = teacher?.name || teacher?.username || `Teacher #${userId}`;
-        deposit = await storage.createDeposit({
-          description: `Collection - ${teacherName}`,
-          amount,
-          month,
-        });
-      }
-
-      const collection = await storage.resetCollection(userId);
-      res.json({ collection, deposit });
+      const result = await storage.clearCollection(userId, getDhakaCalendarMonth());
+      return res.json(result);
     } catch (err: any) {
       console.error("Collection reset error:", err);
+      if (err instanceof Error && err.message === "There is no pending collection to clear.") {
+        return res.status(409).json({ message: err.message });
+      }
       res.status(500).json({ message: err.message });
+    }
+  });
+
+  app.post("/api/collections/:userId/undo", async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    const userId = parseInt(req.params.userId, 10);
+    if (!Number.isInteger(userId) || userId <= 0) return res.status(400).json({ message: "Invalid user id" });
+    try {
+      const result = await storage.undoCollectionClear(userId);
+      return res.json(result);
+    } catch (err: any) {
+      console.error("Collection clear undo error:", err);
+      const message = err instanceof Error ? err.message : "Failed to undo collection clear";
+      if (message.startsWith("There is no recent collection clear")
+        || message.startsWith("This clear can no longer be undone")
+        || message.startsWith("The hand-over entry is no longer available")) {
+        return res.status(409).json({ message });
+      }
+      return res.status(500).json({ message: "Failed to undo collection clear" });
     }
   });
 
