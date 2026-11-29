@@ -12,44 +12,33 @@ import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
-import { UserPlus, CheckCircle2, GraduationCap, RefreshCw, Phone, BadgeCheck, Users, Printer } from "lucide-react";
+import { UserPlus, CheckCircle2, GraduationCap, RefreshCw, Phone, BadgeCheck, Users, Printer, Download } from "lucide-react";
 import { queryClient } from "@/lib/queryClient";
 import { useQuery } from "@tanstack/react-query";
 import { type AdmissionOption, type User } from "@/lib/schemas";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Badge } from "@/components/ui/badge";
 import { format } from "date-fns";
+import QRCode from "qrcode";
+import { AdmissionReceipt } from "@/components/AdmissionReceipt";
+import { getAdmissionReceiptLinks } from "@/lib/admission-links";
+import { downloadAdmissionReceiptPdf } from "@/lib/admission-receipt-pdf";
+import type { AdmissionReceiptData, AdmissionReceiptQrImages } from "@/lib/admission-receipt";
 
 const studentFormSchema = insertStudentSchema.extend({
   batchId: z.coerce.number().min(1, "Select a batch"),
   mobileNumber: z.string().optional(),
 });
 
-type AdmissionReceiptData = {
-  id: number;
-  studentCustomId: string | null;
-  name: string;
-  batchName: string;
-  school: string | null;
-  academicGroup: string | null;
-  shift: string | null;
-  admissionDate: string | null;
-  admittingTeacher: string;
+type AdmissionReceiptQrState = AdmissionReceiptQrImages & {
+  receiptId: string;
+  ready: boolean;
 };
-
-function formatAdmissionDateTime(value: string | null) {
-  if (!value) return "—";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString("en-BD", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
-}
 
 export default function Admission() {
   const [open, setOpen] = useState(false);
   const [admittedStudent, setAdmittedStudent] = useState<AdmissionReceiptData | null>(null);
+  const [receiptQrCodes, setReceiptQrCodes] = useState<AdmissionReceiptQrState | null>(null);
   const [selectedExistingStudentId, setSelectedExistingStudentId] = useState<number | null>(null);
   const [studentSuggestionsOpen, setStudentSuggestionsOpen] = useState(false);
   const [admittingTeacherIsSelf, setAdmittingTeacherIsSelf] = useState(true);
@@ -61,6 +50,9 @@ export default function Admission() {
   const updateStudent = useUpdateStudent();
   const { toast } = useToast();
   const { data: user } = useQuery<User>({ queryKey: ["/api/user"] });
+  const { data: siteSettings, isSuccess: siteSettingsLoaded } = useQuery<Record<string, string>>({
+    queryKey: ["/api/settings"],
+  });
   const { data: admissionTeachers = [] } = useQuery<Array<{ id: number; name: string }>>({
     queryKey: ["/api/payment-teachers"],
     enabled: user?.role === "teacher",
@@ -115,10 +107,46 @@ export default function Admission() {
   const shiftOptions = admissionOptions.filter((option) => option.type === "shift");
 
   useEffect(() => {
-    if (!admittedStudent) return;
+    if (!admittedStudent) {
+      setReceiptQrCodes(null);
+      return;
+    }
+
+    let cancelled = false;
+    const receiptId = admittedStudent.receiptId;
+    setReceiptQrCodes({ receiptId, ready: false, whatsapp: null, facebook: null });
+    const generateQr = (url: string | null) => url
+      ? QRCode.toDataURL(url, { errorCorrectionLevel: "M", margin: 1, width: 320 })
+      : Promise.resolve(null);
+
+    Promise.all([
+      generateQr(admittedStudent.whatsappGroupUrl),
+      generateQr(admittedStudent.facebookPageUrl),
+    ]).then(([whatsapp, facebook]) => {
+      if (!cancelled) setReceiptQrCodes({ receiptId, ready: true, whatsapp, facebook });
+    }).catch(() => {
+      if (!cancelled) setReceiptQrCodes({ receiptId, ready: true, whatsapp: null, facebook: null });
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [admittedStudent]);
+
+  const currentReceiptQrCodes = admittedStudent && receiptQrCodes?.receiptId === admittedStudent.receiptId
+    ? receiptQrCodes
+    : null;
+  const receiptQrImages: AdmissionReceiptQrImages = {
+    whatsapp: currentReceiptQrCodes?.whatsapp ?? null,
+    facebook: currentReceiptQrCodes?.facebook ?? null,
+  };
+  const receiptQrReady = Boolean(currentReceiptQrCodes?.ready);
+
+  useEffect(() => {
+    if (!admittedStudent || !receiptQrReady) return;
     const timer = window.setTimeout(() => window.print(), 250);
     return () => window.clearTimeout(timer);
-  }, [admittedStudent]);
+  }, [admittedStudent, receiptQrReady]);
 
   function onSubmit(values: z.infer<typeof studentFormSchema>) {
     const selectedAdmittingTeacher = admissionTeachers.find(
@@ -145,7 +173,7 @@ export default function Admission() {
       shift: values.shift?.trim() || "",
     };
 
-    const handleSuccess = (student: any) => {
+    const handleSuccess = async (student: any) => {
         setOpen(false);
         form.reset();
         setSelectedExistingStudentId(null);
@@ -154,17 +182,32 @@ export default function Admission() {
         setAdmittingTeacherId(user?.id ? String(user.id) : "");
         queryClient.invalidateQueries({ queryKey: ["/api/students"] });
         queryClient.invalidateQueries({ queryKey: ["/api/batches"] });
+        let receiptSettings = siteSettings;
+        if (!siteSettingsLoaded) {
+          try {
+            receiptSettings = await queryClient.fetchQuery<Record<string, string>>({
+              queryKey: ["/api/settings"],
+            });
+          } catch {
+            receiptSettings = {};
+          }
+        }
         const batch = ((batches as any[] | undefined) ?? []).find((item) => item.id === student.batchId);
+        const admissionDate = reAdmission ? new Date().toISOString() : student.admissionDate ?? new Date().toISOString();
+        const batchId = Number(student.batchId);
         setAdmittedStudent({
+          receiptId: `${student.id}-${Date.now()}`,
           id: student.id,
+          batchId,
           studentCustomId: student.studentCustomId ?? null,
           name: student.name,
           batchName: batch?.name ?? `Class ${student.batchId}`,
           school: student.school || null,
           academicGroup: student.academicGroup || null,
           shift: student.shift || null,
-          admissionDate: reAdmission ? new Date().toISOString() : student.admissionDate ?? new Date().toISOString(),
+          admissionDate,
           admittingTeacher: selectedAdmittingTeacher.name,
+          ...getAdmissionReceiptLinks(receiptSettings ?? {}, batchId),
         });
         toast({
           title: "Success",
@@ -770,80 +813,31 @@ export default function Admission() {
                   <div><p className="text-xs text-muted-foreground">School</p><p className="font-semibold">{admittedStudent.school || "Not specified"}</p></div>
                   <div><p className="text-xs text-muted-foreground">Shift</p><p className="font-semibold">{admittedStudent.shift || "Not specified"}</p></div>
                 </div>
-                <Button onClick={() => window.print()} className="w-full gap-2">
-                  <Printer className="h-4 w-4" />
-                  Print Admission Receipt
-                </Button>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <Button onClick={() => window.print()} className="w-full gap-2" disabled={!receiptQrReady}>
+                    <Printer className="h-4 w-4" />
+                    Print Admission Receipt
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="w-full gap-2"
+                    disabled={!receiptQrReady}
+                    onClick={() => downloadAdmissionReceiptPdf(admittedStudent, receiptQrImages)}
+                  >
+                    <Download className="h-4 w-4" />
+                    {receiptQrReady ? "Download PDF" : "Preparing QR codes…"}
+                  </Button>
+                </div>
               </div>
             )}
           </DialogContent>
         </Dialog>
 
         {admittedStudent && (
-          <article id="admission-receipt-print" aria-label="Admission receipt">
-            {(["Office Copy", "Applicant Copy"] as const).map((copy, index) => (
-              <section className="admission-receipt-copy" key={copy}>
-                <header className="admission-receipt-header">
-                  <h1>Dynamic Coaching Center</h1>
-                  <p>STUDENT ADMISSION RECEIPT</p>
-                  <strong>{copy}</strong>
-                </header>
-                <div className="admission-receipt-details">
-                  <div><span>Student Name</span><strong>{admittedStudent.name}</strong></div>
-                  <div>
-                    <span>Student ID / Registration Number</span>
-                    <strong>{admittedStudent.studentCustomId || admittedStudent.id}</strong>
-                  </div>
-                  <div><span>Class</span><strong>{admittedStudent.batchName}</strong></div>
-                  <div><span>School</span><strong>{admittedStudent.school || "Not specified"}</strong></div>
-                  <div><span>Group</span><strong>{admittedStudent.academicGroup || "Not specified"}</strong></div>
-                  <div><span>Shift / Batch</span><strong>{admittedStudent.shift || "Not specified"} · {admittedStudent.batchName}</strong></div>
-                  <div><span>Admission Date &amp; Time</span><strong>{formatAdmissionDateTime(admittedStudent.admissionDate)}</strong></div>
-                  <div className="admission-receipt-teacher">
-                    <span>Admitting Teacher</span><strong>{admittedStudent.admittingTeacher}</strong>
-                  </div>
-                </div>
-                {index === 0 && (
-                  <div className="admission-receipt-cutline">
-                    <span>CUT HERE</span>
-                  </div>
-                )}
-              </section>
-            ))}
-          </article>
+          <AdmissionReceipt data={admittedStudent} qrImages={receiptQrImages} />
         )}
       </div>
-      <style>{`
-        #admission-receipt-print { display: none; }
-        @media print {
-          @page { size: A5 portrait; margin: 7mm; }
-          html, body, #root { width: 100% !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; background: #fff !important; }
-          body * { visibility: hidden !important; }
-          #admission-receipt-print, #admission-receipt-print * { visibility: visible !important; }
-          #admission-receipt-print {
-            display: block !important;
-            position: absolute !important;
-            inset: 0 auto auto 0 !important;
-            width: 100% !important;
-            color: #172033 !important;
-            background: #fff !important;
-            font-family: Arial, sans-serif !important;
-            -webkit-print-color-adjust: exact;
-            print-color-adjust: exact;
-          }
-          .admission-receipt-copy { position: relative; height: 94mm; box-sizing: border-box; padding: 3mm 4mm 5mm; page-break-inside: avoid; }
-          .admission-receipt-header { text-align: center; border-bottom: 1.5px solid #243b63; padding-bottom: 2.5mm; }
-          .admission-receipt-header h1 { margin: 0; color: #182b4b; font-size: 14pt; line-height: 1.15; }
-          .admission-receipt-header p { margin: 1mm 0 1.5mm; color: #64748b; font-size: 7pt; font-weight: 700; letter-spacing: 1.1px; }
-          .admission-receipt-header strong { display: inline-block; border: 1px solid #243b63; border-radius: 12px; padding: 1mm 4mm; color: #243b63; font-size: 8pt; }
-          .admission-receipt-details { display: grid; grid-template-columns: 1fr 1fr; gap: 3mm 5mm; padding-top: 4mm; }
-          .admission-receipt-details span { display: block; color: #64748b; font-size: 6.5pt; font-weight: 700; letter-spacing: .35px; text-transform: uppercase; }
-          .admission-receipt-details strong { display: block; margin-top: .8mm; overflow-wrap: anywhere; color: #172033; font-size: 8.5pt; }
-          .admission-receipt-teacher { grid-column: 1 / -1; }
-          .admission-receipt-cutline { position: relative; height: 6mm; margin-top: 2mm; border-top: 1px dashed #64748b; text-align: center; }
-          .admission-receipt-cutline span { position: relative; top: -2.6mm; padding: 0 3mm; background: #fff; color: #64748b; font-size: 6pt; font-weight: 700; letter-spacing: 1px; }
-        }
-      `}</style>
     </Layout>
   );
 }

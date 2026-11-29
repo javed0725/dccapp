@@ -1,11 +1,11 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Layout } from "@/components/Layout";
 import { useBatches, useStudents, useCreateBatch, useDeleteBatch, useCreateStudent, useDeleteStudent, useUpdateStudent } from "@/hooks/use-finance";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Plus, Trash2, Users, Layers, ShieldCheck, Key, UserX, UserCheck, ChevronDown, ChevronRight, Pencil, Phone, UserPlus, Upload, ImageOff, Loader2, CalendarDays, BookOpen } from "lucide-react";
+import { Plus, Trash2, Users, Layers, ShieldCheck, Key, UserX, UserCheck, ChevronDown, ChevronRight, Pencil, Phone, UserPlus, Upload, ImageOff, Loader2, CalendarDays, BookOpen, Facebook, MessageCircle, Save } from "lucide-react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
@@ -23,6 +23,12 @@ import { AdmissionOptionsManager } from "@/components/AdmissionOptionsManager";
 import { SubjectMasterManager } from "@/components/SubjectMasterManager";
 import { Link } from "wouter";
 import type { AdmissionOption } from "@/lib/schemas";
+import {
+  ADMISSION_FACEBOOK_PAGE_KEY,
+  ADMISSION_WHATSAPP_LINKS_KEY,
+  isValidHttpsUrl,
+  parseAdmissionWhatsappLinks,
+} from "@/lib/admission-links";
 
 const studentFormSchema = insertStudentSchema.extend({
   batchId: z.coerce.number().min(1, "Select a batch"),
@@ -35,6 +41,9 @@ export default function ManageData() {
   const { data: students } = useStudents();
   const { data: admissionOptions = [] } = useQuery<AdmissionOption[]>({
     queryKey: ["/api/admission-options"],
+  });
+  const { data: siteSettings, isSuccess: siteSettingsLoaded } = useQuery<Record<string, string>>({
+    queryKey: ["/api/settings"],
   });
   const { toast } = useToast();
   const schoolOptions = admissionOptions.filter((option) => option.type === "school");
@@ -59,6 +68,8 @@ export default function ManageData() {
   const updateStudent = useUpdateStudent();
   const [showInactive, setShowInactive] = useState(false);
   const [togglingStudentId, setTogglingStudentId] = useState<number | null>(null);
+  const [facebookPageUrl, setFacebookPageUrl] = useState("");
+  const [whatsappGroupLinks, setWhatsappGroupLinks] = useState<Record<string, string>>({});
   const [editingStudent, setEditingStudent] = useState<{ 
     id: number; 
     name: string; 
@@ -68,6 +79,54 @@ export default function ManageData() {
     shift?: string | null;
     academicGroup?: string | null;
   } | null>(null);
+
+  useEffect(() => {
+    if (!siteSettings) return;
+    setFacebookPageUrl(siteSettings[ADMISSION_FACEBOOK_PAGE_KEY] ?? "");
+    setWhatsappGroupLinks(parseAdmissionWhatsappLinks(siteSettings[ADMISSION_WHATSAPP_LINKS_KEY]));
+  }, [siteSettings]);
+
+  const saveAdmissionLinksMutation = useMutation({
+    mutationFn: async (updates: Record<string, string>) => {
+      await apiRequest("PATCH", "/api/settings", updates);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/settings"] });
+      toast({ title: "Admission receipt links saved" });
+    },
+    onError: (error: Error) => {
+      toast({ variant: "destructive", title: "Unable to save receipt links", description: error.message });
+    },
+  });
+
+  const saveAdmissionLinks = () => {
+    const facebookUrl = facebookPageUrl.trim();
+    const whatsappLinks: Record<string, string> = {};
+    for (const [batchId, link] of Object.entries(whatsappGroupLinks)) {
+      if (link.trim()) whatsappLinks[batchId] = link.trim();
+    }
+    const linksToValidate: Array<[string, string]> = [
+      ...(facebookUrl ? [["Facebook page", facebookUrl] as [string, string]] : []),
+      ...Object.entries(whatsappLinks).map(([batchId, link]) => {
+        const batchName = ((batches as Batch[] | undefined) ?? []).find((batch) => String(batch.id) === batchId)?.name;
+        return [batchName ? `${batchName} WhatsApp group` : "WhatsApp group", link] as [string, string];
+      }),
+    ];
+    const invalidLink = linksToValidate.find(([, link]) => !isValidHttpsUrl(link));
+    if (invalidLink) {
+      toast({
+        variant: "destructive",
+        title: "Enter a valid HTTPS link",
+        description: `${invalidLink[0]} links must begin with https://.`,
+      });
+      return;
+    }
+
+    saveAdmissionLinksMutation.mutate({
+      [ADMISSION_FACEBOOK_PAGE_KEY]: facebookUrl,
+      [ADMISSION_WHATSAPP_LINKS_KEY]: JSON.stringify(whatsappLinks),
+    });
+  };
 
   const onBatchSubmit = (values: z.infer<typeof insertBatchSchema>) => {
     createBatch.mutate(values, {
@@ -177,6 +236,9 @@ export default function ManageData() {
           </TabsTrigger>
           <TabsTrigger value="admission-options" className="flex items-center gap-2">
             <Users className="w-4 h-4" /> Admission Options
+          </TabsTrigger>
+          <TabsTrigger value="receipt-links" className="flex items-center gap-2">
+            <MessageCircle className="w-4 h-4" /> Receipt QR Links
           </TabsTrigger>
         </TabsList>
 
@@ -848,6 +910,86 @@ export default function ManageData() {
 
         <TabsContent value="admission-options">
           <AdmissionOptionsManager />
+        </TabsContent>
+
+        <TabsContent value="receipt-links">
+          <Card>
+            <CardHeader>
+              <CardTitle>Admission receipt QR links</CardTitle>
+              <CardDescription>
+                Configure the social links printed on each applicant copy. WhatsApp links are selected by the student’s class or batch.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-8">
+              <div className="space-y-2">
+                <label htmlFor="admission-facebook-page" className="flex items-center gap-2 text-sm font-medium">
+                  <Facebook className="h-4 w-4 text-blue-600" />
+                  Official Facebook page
+                </label>
+                <Input
+                  id="admission-facebook-page"
+                  type="url"
+                  value={facebookPageUrl}
+                  onChange={(event) => setFacebookPageUrl(event.target.value)}
+                  placeholder="https://www.facebook.com/your-page"
+                  autoComplete="url"
+                  disabled={!siteSettingsLoaded || saveAdmissionLinksMutation.isPending}
+                />
+                <p className="text-xs text-muted-foreground">
+                  One QR code for this page will appear on every Applicant Copy.
+                </p>
+              </div>
+
+              <section className="space-y-3">
+                <div>
+                  <h3 className="flex items-center gap-2 text-sm font-semibold">
+                    <MessageCircle className="h-4 w-4 text-emerald-600" />
+                    Class-wise WhatsApp group invites
+                  </h3>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Add an HTTPS invite link for each class or batch. Leave a field blank to show a note instead of a QR code.
+                  </p>
+                </div>
+                {((batches as Batch[] | undefined) ?? []).length > 0 ? (
+                  <div className="grid gap-3 md:grid-cols-2">
+                    {((batches as Batch[] | undefined) ?? []).map((batch) => (
+                      <div key={batch.id} className="space-y-2 rounded-lg border bg-muted/20 p-3">
+                        <label htmlFor={`whatsapp-group-${batch.id}`} className="text-sm font-medium">
+                          {batch.name}
+                        </label>
+                        <Input
+                          id={`whatsapp-group-${batch.id}`}
+                          type="url"
+                          value={whatsappGroupLinks[String(batch.id)] ?? ""}
+                          onChange={(event) => {
+                            const value = event.target.value;
+                            setWhatsappGroupLinks((current) => ({ ...current, [String(batch.id)]: value }));
+                          }}
+                          placeholder="https://chat.whatsapp.com/..."
+                          autoComplete="url"
+                          disabled={!siteSettingsLoaded || saveAdmissionLinksMutation.isPending}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
+                    Create a class or batch before adding its WhatsApp group link.
+                  </p>
+                )}
+              </section>
+
+              <Button
+                type="button"
+                className="gap-2"
+                onClick={saveAdmissionLinks}
+                disabled={!siteSettingsLoaded || saveAdmissionLinksMutation.isPending}
+              >
+                <Save className="h-4 w-4" />
+                {saveAdmissionLinksMutation.isPending ? "Saving links…" : "Save Receipt QR Links"}
+              </Button>
+            </CardContent>
+          </Card>
         </TabsContent>
       </Tabs>
     </Layout>
