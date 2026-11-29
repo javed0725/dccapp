@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Layout } from "@/components/Layout";
 import { useBatches, useCreateStudent, useStudents, useUpdateStudent } from "@/hooks/use-finance";
 import { Button } from "@/components/ui/button";
@@ -51,8 +51,10 @@ export default function Admission() {
   const [open, setOpen] = useState(false);
   const [admittedStudent, setAdmittedStudent] = useState<AdmissionReceiptData | null>(null);
   const [selectedExistingStudentId, setSelectedExistingStudentId] = useState<number | null>(null);
+  const [studentSuggestionsOpen, setStudentSuggestionsOpen] = useState(false);
   const [admittingTeacherIsSelf, setAdmittingTeacherIsSelf] = useState(true);
   const [admittingTeacherId, setAdmittingTeacherId] = useState("");
+  const studentNameSuggestionsRef = useRef<HTMLDivElement>(null);
   const { data: batches } = useBatches();
   const { data: students, refetch: refetchStudents } = useStudents();
   const createStudent = useCreateStudent();
@@ -92,6 +94,22 @@ export default function Admission() {
       )
       .slice(0, 6)
     : [];
+  const shouldShowStudentSuggestions =
+    studentSuggestionsOpen && Boolean(studentNameQuery) && selectedBatchId > 0 && selectedExistingStudentId === null;
+
+  useEffect(() => {
+    if (!studentSuggestionsOpen) return;
+    const dismissOnOutsidePointer = (event: PointerEvent) => {
+      const container = studentNameSuggestionsRef.current;
+      if (!container || !(event.target instanceof Node) || !container.contains(event.target)) {
+        setStudentSuggestionsOpen(false);
+      }
+    };
+
+    document.addEventListener("pointerdown", dismissOnOutsidePointer);
+    return () => document.removeEventListener("pointerdown", dismissOnOutsidePointer);
+  }, [studentSuggestionsOpen]);
+
   const schoolOptions = admissionOptions.filter((option) => option.type === "school");
   const groupOptions = admissionOptions.filter((option) => option.type === "group");
   const shiftOptions = admissionOptions.filter((option) => option.type === "shift");
@@ -131,6 +149,7 @@ export default function Admission() {
         setOpen(false);
         form.reset();
         setSelectedExistingStudentId(null);
+        setStudentSuggestionsOpen(false);
         setAdmittingTeacherIsSelf(true);
         setAdmittingTeacherId(user?.id ? String(user.id) : "");
         queryClient.invalidateQueries({ queryKey: ["/api/students"] });
@@ -168,6 +187,7 @@ export default function Admission() {
 
   function selectExistingStudent(student: any) {
     setSelectedExistingStudentId(student.id);
+    setStudentSuggestionsOpen(false);
     form.setValue("name", student.name ?? "");
     form.setValue("studentCustomId", student.studentCustomId ?? "");
     form.setValue("mobileNumber", student.mobileNumber ?? "");
@@ -264,6 +284,7 @@ export default function Admission() {
                 onOpenChange={(isOpen) => {
                   setOpen(isOpen);
                   if (!isOpen) {
+                    setStudentSuggestionsOpen(false);
                     form.reset();
                     setSelectedExistingStudentId(null);
                     setAdmittingTeacherIsSelf(true);
@@ -293,6 +314,7 @@ export default function Admission() {
                               onValueChange={(value) => {
                                 field.onChange(value);
                                 setSelectedExistingStudentId(null);
+                                setStudentSuggestionsOpen(false);
                                 form.setValue("name", "");
                                 form.setValue("studentCustomId", "");
                                 form.setValue("mobileNumber", "");
@@ -321,28 +343,61 @@ export default function Admission() {
                         render={({ field }) => (
                           <FormItem>
                             <FormLabel>Student Name</FormLabel>
-                            <div className="relative">
+                            <div
+                              ref={studentNameSuggestionsRef}
+                              className="relative"
+                              onBlur={() => {
+                                window.requestAnimationFrame(() => {
+                                  if (!studentNameSuggestionsRef.current?.contains(document.activeElement)) {
+                                    setStudentSuggestionsOpen(false);
+                                  }
+                                });
+                              }}
+                              onKeyDown={(event) => {
+                                if (event.key === "Escape") {
+                                  event.preventDefault();
+                                  setStudentSuggestionsOpen(false);
+                                }
+                              }}
+                            >
                               <FormControl>
                                 <Input
                                   placeholder={selectedBatchId ? "Type a name to search this class" : "Select a class first"}
                                   autoComplete="off"
                                   disabled={!selectedBatchId}
+                                  role="combobox"
+                                  aria-autocomplete="list"
+                                  aria-expanded={shouldShowStudentSuggestions}
+                                  aria-controls={shouldShowStudentSuggestions ? "student-name-suggestions" : undefined}
                                   {...field}
+                                  onFocus={() => {
+                                    if (studentNameQuery && selectedExistingStudentId === null) {
+                                      setStudentSuggestionsOpen(true);
+                                    }
+                                  }}
                                   onChange={(event) => {
                                     field.onChange(event);
                                     setSelectedExistingStudentId(null);
+                                    setStudentSuggestionsOpen(Boolean(event.target.value.trim()));
                                   }}
                                 />
                               </FormControl>
-                              {studentNameQuery && selectedBatchId > 0 && selectedExistingStudentId === null && (
-                                <div className="absolute left-0 right-0 top-full z-50 mt-1 max-h-56 overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-lg">
+                              {shouldShowStudentSuggestions && (
+                                <div
+                                  id="student-name-suggestions"
+                                  className="absolute left-0 right-0 top-full z-[510] mt-1 max-h-48 overflow-y-auto rounded-md border bg-popover/95 p-1 text-popover-foreground shadow-xl backdrop-blur-sm"
+                                >
                                   {existingStudentSuggestions.length > 0 ? existingStudentSuggestions.map((student: any) => (
                                     <button
                                       key={student.id}
                                       type="button"
+                                      role="option"
+                                      aria-selected="false"
                                       className="flex w-full flex-col items-start rounded-sm px-3 py-2 text-left hover:bg-accent"
                                       onMouseDown={(event) => {
                                         event.preventDefault();
+                                      }}
+                                      onClick={() => {
                                         selectExistingStudent(student);
                                       }}
                                     >
@@ -355,7 +410,13 @@ export default function Admission() {
                                       </span>
                                     </button>
                                   )) : (
-                                    <p className="px-3 py-2 text-sm text-muted-foreground">No matching student in this class. Continue with manual entry.</p>
+                                    <p
+                                      role="status"
+                                      aria-live="polite"
+                                      className="pointer-events-none select-none whitespace-normal px-2.5 py-1.5 text-xs leading-4 text-muted-foreground"
+                                    >
+                                      No matching student in this class. Continue with manual entry.
+                                    </p>
                                   )}
                                 </div>
                               )}
