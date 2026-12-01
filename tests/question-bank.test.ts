@@ -6,6 +6,7 @@ import {
   isQuestionBankKind,
   type QuestionBankRecord,
 } from "../shared/question-bank.js";
+import { convertLegacyBijoyText, isLegacyBijoyText } from "../shared/bijoy-text.js";
 
 function question(
   id: number,
@@ -54,4 +55,15 @@ test("question kind guard accepts only CQ, SQ, and MCQ", () => {
   assert.equal(isQuestionBankKind("MCQ"), true);
   assert.equal(isQuestionBankKind("Essay"), false);
   assert.equal(isQuestionBankKind(null), false);
+});
+
+test("legacy Bijoy text is detected and converted to Bengali Unicode", () => {
+  const legacy = "Avgvi †mvbvi evsjv";
+  assert.equal(isLegacyBijoyText(legacy), true);
+  assert.equal(convertLegacyBijoyText(legacy), "আমার সোনার বাংলা");
+});
+
+test("Unicode Bengali and ordinary English are not offered as Bijoy", () => {
+  assert.equal(isLegacyBijoyText("বাংলা প্রশ্ন"), false);
+  assert.equal(isLegacyBijoyText("Please answer question 3"), false);
 });

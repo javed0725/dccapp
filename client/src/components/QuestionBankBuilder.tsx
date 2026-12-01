@@ -16,6 +16,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { QuestionPaperPrint } from "@/components/QuestionPaperPrint";
+import { BijoyConversionAction } from "@/components/BijoyConversionAction";
 
 type QuestionDraft = {
   batchId: number | null;
@@ -193,7 +194,7 @@ function QuestionEditor({
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader><DialogTitle>{form.id ? "Edit Question" : "Add Question"} · {subject}</DialogTitle></DialogHeader>
-        <div className="space-y-4">
+        <div className="question-bank-bengali space-y-4">
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
               <Label>Question type</Label>
@@ -227,7 +228,8 @@ function QuestionEditor({
             <>
               <div className="space-y-2">
                 <Label>Creative stem / scenario</Label>
-                <Textarea rows={4} value={content.stem ?? ""} onChange={(event) => changeContent({ stem: event.target.value })} />
+                <Textarea className="question-bank-bengali" rows={4} value={content.stem ?? ""} onChange={(event) => changeContent({ stem: event.target.value })} />
+                <BijoyConversionAction value={content.stem ?? ""} onChange={(stem) => changeContent({ stem })} />
               </div>
               <QuestionImageField label="Stem image (optional)" value={content.stemImageDataUrl} onChange={(stemImageDataUrl) => changeContent({ stemImageDataUrl })} />
               <div className="space-y-3">
@@ -236,14 +238,24 @@ function QuestionEditor({
                   <div key={part.label} className="grid gap-2 rounded-lg border p-3 sm:grid-cols-[42px_1fr_85px]">
                     <div className="flex items-center justify-center font-bold">{part.label}</div>
                     <div className="space-y-2">
-                      <Textarea rows={2} value={part.prompt} placeholder={`${part.label} part`} onChange={(event) => {
+                      <Textarea className="question-bank-bengali" rows={2} value={part.prompt} placeholder={`${part.label} part`} onChange={(event) => {
                         const subQuestions = [...(content.subQuestions ?? [])];
                         subQuestions[index] = { ...part, prompt: event.target.value };
                         changeContent({ subQuestions });
                       }} />
-                      <Input value={part.modelAnswer ?? ""} placeholder="Optional model answer" onChange={(event) => {
+                      <BijoyConversionAction value={part.prompt} onChange={(prompt) => {
+                        const subQuestions = [...(content.subQuestions ?? [])];
+                        subQuestions[index] = { ...part, prompt };
+                        changeContent({ subQuestions });
+                      }} />
+                      <Input className="question-bank-bengali" value={part.modelAnswer ?? ""} placeholder="Optional model answer" onChange={(event) => {
                         const subQuestions = [...(content.subQuestions ?? [])];
                         subQuestions[index] = { ...part, modelAnswer: event.target.value };
+                        changeContent({ subQuestions });
+                      }} />
+                      <BijoyConversionAction value={part.modelAnswer ?? ""} onChange={(modelAnswer) => {
+                        const subQuestions = [...(content.subQuestions ?? [])];
+                        subQuestions[index] = { ...part, modelAnswer };
                         changeContent({ subQuestions });
                       }} />
                     </div>
@@ -260,7 +272,8 @@ function QuestionEditor({
             <>
               <div className="space-y-2">
                 <Label>{form.kind === "MCQ" ? "Question" : "Short question"}</Label>
-                <Textarea rows={3} value={content.prompt ?? ""} onChange={(event) => changeContent({ prompt: event.target.value })} />
+                <Textarea className="question-bank-bengali" rows={3} value={content.prompt ?? ""} onChange={(event) => changeContent({ prompt: event.target.value })} />
+                <BijoyConversionAction value={content.prompt ?? ""} onChange={(prompt) => changeContent({ prompt })} />
               </div>
               <QuestionImageField label="Question image (optional)" value={content.imageDataUrl} onChange={(imageDataUrl) => changeContent({ imageDataUrl })} />
               {form.kind === "MCQ" ? (
@@ -268,10 +281,18 @@ function QuestionEditor({
                   {(content.options ?? ["", "", "", ""]).map((option, index) => (
                     <div className="space-y-2" key={index}>
                       <Label>Option {String.fromCharCode(65 + index)}</Label>
-                      <Input value={option} onChange={(event) => {
+                      <Input className="question-bank-bengali" value={option} onChange={(event) => {
                         const options = [...(content.options ?? ["", "", "", ""])];
                         options[index] = event.target.value;
                         changeContent({ options, ...(content.correctAnswer === option ? { correctAnswer: event.target.value } : {}) });
+                      }} />
+                      <BijoyConversionAction value={option} onChange={(convertedOption) => {
+                        const options = [...(content.options ?? ["", "", "", ""])];
+                        options[index] = convertedOption;
+                        changeContent({
+                          options,
+                          ...(content.correctAnswer === option ? { correctAnswer: convertedOption } : {}),
+                        });
                       }} />
                     </div>
                   ))}
@@ -301,7 +322,8 @@ function QuestionEditor({
                   </div>
                   <div className="space-y-2">
                     <Label>Optional model answer / note</Label>
-                    <Textarea rows={2} value={content.modelAnswer ?? ""} onChange={(event) => changeContent({ modelAnswer: event.target.value })} />
+                    <Textarea className="question-bank-bengali" rows={2} value={content.modelAnswer ?? ""} onChange={(event) => changeContent({ modelAnswer: event.target.value })} />
+                    <BijoyConversionAction value={content.modelAnswer ?? ""} onChange={(modelAnswer) => changeContent({ modelAnswer })} />
                   </div>
                 </div>
               )}
@@ -541,6 +563,7 @@ export default function QuestionBankBuilder() {
                           <Badge variant="outline">{question.chapter}</Badge>
                           <span className="text-xs text-muted-foreground">{getQuestionMarks(question)} marks</span>
                         </div>
+                        <div className="question-bank-bengali space-y-2">
                         {question.kind === "CQ" ? (
                           <>
                             <p className="whitespace-pre-wrap font-medium">{question.content.stem}</p>
@@ -556,6 +579,7 @@ export default function QuestionBankBuilder() {
                             {question.kind === "MCQ" && <div className="grid gap-1 text-sm sm:grid-cols-2">{(question.content.options ?? []).map((option, index) => <p key={index}>{String.fromCharCode(65 + index)}. {option}</p>)}</div>}
                           </>
                         )}
+                        </div>
                       </div>
                       <div className="flex shrink-0 gap-1">
                         <Button variant="outline" size="sm" onClick={() => toggleQuestion(question.id)}>

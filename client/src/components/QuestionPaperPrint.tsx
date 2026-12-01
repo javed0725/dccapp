@@ -61,9 +61,21 @@ export function QuestionPaperPrint(props: QuestionPaperPrintProps) {
         @media print {
           body * { visibility: hidden !important; }
           .question-paper-print, .question-paper-print * { visibility: visible !important; }
+          @font-face {
+            font-family: "Noto Sans Bengali";
+            src: url("/fonts/NotoSansBengali-Regular.ttf") format("truetype");
+            font-weight: 400;
+          }
+          @font-face {
+            font-family: "Noto Sans Bengali";
+            src: url("/fonts/NotoSansBengali-Bold.ttf") format("truetype");
+            font-weight: 700;
+          }
           .question-paper-print {
             display: block !important; position: absolute; inset: 0; width: 100%;
-            background: #fff; color: #111; font: 11pt/1.5 Arial, sans-serif;
+            background: #fff; color: #111;
+            font-family: "Noto Sans Bengali", Arial, sans-serif;
+            font-size: 11pt; line-height: 1.75;
           }
           .question-paper-print h1 { font-size: 19pt; margin: 0; }
           .question-paper-print h2 { font-size: 13pt; margin: 20px 0 8px; border-bottom: 1px solid #333; padding-bottom: 4px; }
@@ -80,7 +92,7 @@ export function QuestionPaperPrint(props: QuestionPaperPrintProps) {
           .question-paper-footer { border-top: 1px solid #888; padding-top: 8px; margin-top: 26px; font-size: 9pt; text-align: center; }
         }
       `}</style>
-      <section className="question-paper-print">
+      <section className="question-paper-print question-bank-bengali">
         <header style={{ textAlign: "center", borderBottom: "2px solid #1e3a5f", paddingBottom: 10 }}>
           <h1>Dynamic Coaching Center</h1>
           <div>EXAMINATION PAPER</div>
