@@ -7,6 +7,7 @@ import {
   type QuestionBankRecord,
 } from "../shared/question-bank.js";
 import { convertLegacyBijoyText, isLegacyBijoyText } from "../shared/bijoy-text.js";
+import { extractQuestionFieldsFromOcr } from "../shared/question-bank-ocr.js";
 
 function question(
   id: number,
@@ -74,4 +75,31 @@ test("Bijoy conversion preserves scientific values, units, equations, and Englis
     convertLegacyBijoyText(mixed),
     "আমার 200 m; 0.542 s; 20°C / 30°C; v = u + at; equation F=ma",
   );
+});
+
+test("question-image OCR separates a CQ stem from Bengali-labeled parts", () => {
+  const extracted = extractQuestionFieldsFromOcr("CQ", "একটি উদ্দীপক\n(ক) প্রথম অংশ\nখ. দ্বিতীয় অংশ", {
+    stem: "",
+    subQuestions: [
+      { label: "ক", prompt: "", marks: 1 },
+      { label: "খ", prompt: "", marks: 1 },
+      { label: "গ", prompt: "", marks: 1 },
+      { label: "ঘ", prompt: "", marks: 1 },
+    ],
+  });
+  assert.equal(extracted.stem, "একটি উদ্দীপক");
+  assert.equal(extracted.subQuestions?.[0].prompt, "প্রথম অংশ");
+  assert.equal(extracted.subQuestions?.[1].prompt, "দ্বিতীয় অংশ");
+  assert.equal(extracted.subQuestions?.[2].prompt, "");
+});
+
+test("question-image OCR extracts MCQ prompt and labeled options without saving", () => {
+  const extracted = extractQuestionFieldsFromOcr("MCQ", "Which one is correct?\nA) First\n(B) Second\nগ. Third\nD. Fourth", {
+    prompt: "",
+    options: ["", "", "", ""],
+    correctAnswer: "",
+  });
+  assert.equal(extracted.prompt, "Which one is correct?");
+  assert.deepEqual(extracted.options, ["First", "Second", "Third", "Fourth"]);
+  assert.equal(extracted.correctAnswer, "");
 });

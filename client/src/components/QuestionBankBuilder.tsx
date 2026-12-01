@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ArrowDown, ArrowUp, BookOpen, Check, FilePlus2, ImagePlus, Loader2, Pencil, Plus, Printer, Trash2 } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
@@ -17,6 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { QuestionPaperPrint } from "@/components/QuestionPaperPrint";
 import { BijoyConversionAction } from "@/components/BijoyConversionAction";
+import { extractQuestionFieldsFromOcr } from "@shared/question-bank-ocr";
 
 type QuestionDraft = {
   batchId: number | null;
@@ -189,12 +190,90 @@ function QuestionEditor({
   onSave: () => void;
 }) {
   const content = form.content;
+  const ocrInputRef = useRef<HTMLInputElement>(null);
+  const [ocrBusy, setOcrBusy] = useState(false);
+  const [ocrProgress, setOcrProgress] = useState(0);
+  const { toast } = useToast();
   const changeContent = (update: Partial<QuestionBankContent>) => onChange({ ...form, content: { ...content, ...update } });
+
+  const extractFromImage = async (file: File) => {
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      toast({ variant: "destructive", title: "Unsupported image", description: "Choose a JPEG, PNG, or WebP question image." });
+      return;
+    }
+    if (file.size > 12 * 1024 * 1024) {
+      toast({ variant: "destructive", title: "Image is too large", description: "Choose an image smaller than 12 MB." });
+      return;
+    }
+
+    setOcrBusy(true);
+    setOcrProgress(0);
+    let worker: Awaited<ReturnType<(typeof import("tesseract.js"))["createWorker"]>> | undefined;
+    try {
+      const tesseract = await import("tesseract.js");
+      worker = await tesseract.createWorker(["ben", "eng"], undefined, {
+        logger: (message) => {
+          if (message.status === "recognizing text") setOcrProgress(Math.round(message.progress * 100));
+        },
+      });
+      const result = await worker.recognize(file, { rotateAuto: true });
+      if (!result.data.text.trim()) {
+        throw new Error("No readable text was found. Try a clearer, well-lit image.");
+      }
+      onChange({
+        ...form,
+        content: extractQuestionFieldsFromOcr(form.kind, result.data.text, form.content),
+      });
+      toast({
+        title: "Question text extracted",
+        description: "Review and edit the fields below. Nothing has been saved yet.",
+      });
+    } catch (error) {
+      toast({
+        variant: "destructive",
+        title: "Could not extract question text",
+        description: error instanceof Error ? error.message : "Try another image.",
+      });
+    } finally {
+      if (worker) await worker.terminate().catch(() => undefined);
+      setOcrBusy(false);
+    }
+  };
+
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader><DialogTitle>{form.id ? "Edit Question" : "Add Question"} · {subject}</DialogTitle></DialogHeader>
         <div className="question-bank-bengali space-y-4">
+          <div className="rounded-lg border border-dashed p-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-1">
+                <Label>Extract from Question Image</Label>
+                <p className="text-xs text-muted-foreground">
+                  Reads Bengali and English text in your browser, then fills the editable fields below. Review before saving.
+                </p>
+              </div>
+              <Button type="button" variant="outline" disabled={ocrBusy} onClick={() => ocrInputRef.current?.click()}>
+                {ocrBusy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <ImagePlus className="mr-2 h-4 w-4" />}
+                {ocrBusy ? `Reading image${ocrProgress ? ` · ${ocrProgress}%` : "…"}` : "Choose question image"}
+              </Button>
+              <input
+                ref={ocrInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                className="sr-only"
+                disabled={ocrBusy}
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  event.currentTarget.value = "";
+                  if (file) void extractFromImage(file);
+                }}
+              />
+            </div>
+            <p className="mt-2 text-xs text-muted-foreground">
+              OCR is best with clear printed pages; handwriting and complex equations may need correction. This image is only used for extraction.
+            </p>
+          </div>
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
               <Label>Question type</Label>
