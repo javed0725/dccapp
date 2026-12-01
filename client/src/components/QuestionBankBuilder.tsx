@@ -18,6 +18,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { QuestionPaperPrint } from "@/components/QuestionPaperPrint";
 import { BijoyConversionAction } from "@/components/BijoyConversionAction";
 import { extractQuestionFieldsFromOcr } from "@shared/question-bank-ocr";
+import { prepareQuestionBankPayload, validateQuestionForm } from "@shared/question-bank-form";
 
 type QuestionDraft = {
   batchId: number | null;
@@ -106,22 +107,6 @@ function formFromQuestion(question: QuestionBankRecord): QuestionForm {
   };
 }
 
-function canSubmitForm(form: QuestionForm): boolean {
-  const content = form.content;
-  if (!form.chapter.trim()) return false;
-  if (form.kind === "MCQ") {
-    return !!content.prompt?.trim()
-      && content.options?.length === 4
-      && content.options.every((option) => option.trim())
-      && !!content.correctAnswer
-      && (content.defaultMarks ?? 0) > 0;
-  }
-  if (form.kind === "SQ") return !!content.prompt?.trim() && (content.defaultMarks ?? 0) > 0;
-  return !!content.stem?.trim()
-    && content.subQuestions?.length === 4
-    && content.subQuestions.every((part) => part.prompt.trim() && part.marks > 0);
-}
-
 function QuestionImageField({
   label,
   value,
@@ -193,8 +178,39 @@ function QuestionEditor({
   const ocrInputRef = useRef<HTMLInputElement>(null);
   const [ocrBusy, setOcrBusy] = useState(false);
   const [ocrProgress, setOcrProgress] = useState(0);
+  const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
+  const dialogContentRef = useRef<HTMLDivElement>(null);
   const { toast } = useToast();
   const changeContent = (update: Partial<QuestionBankContent>) => onChange({ ...form, content: { ...content, ...update } });
+  const clearValidationError = (field: string) => {
+    setValidationErrors((current) => {
+      if (!current[field]) return current;
+      const next = { ...current };
+      delete next[field];
+      return next;
+    });
+  };
+  const fieldError = (field: string) => validationErrors[field] && (
+    <p id={`question-error-${field}`} role="alert" className="text-sm font-medium text-destructive">
+      {validationErrors[field]}
+    </p>
+  );
+  const validateAndSave = () => {
+    const issues = validateQuestionForm(form, subject);
+    if (issues.length) {
+      setValidationErrors(Object.fromEntries(issues.map((issue) => [issue.field, issue.message])));
+      requestAnimationFrame(() => {
+        const firstInvalid = dialogContentRef.current?.querySelector<HTMLElement>(
+          `[data-question-field="${issues[0].field}"]`,
+        );
+        firstInvalid?.scrollIntoView({ behavior: "smooth", block: "center" });
+        firstInvalid?.focus({ preventScroll: true });
+      });
+      return;
+    }
+    setValidationErrors({});
+    onSave();
+  };
 
   const extractFromImage = async (file: File) => {
     if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
@@ -242,8 +258,11 @@ function QuestionEditor({
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
-        <DialogHeader><DialogTitle>{form.id ? "Edit Question" : "Add Question"} · {subject}</DialogTitle></DialogHeader>
+      <DialogContent ref={dialogContentRef} className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+        <DialogHeader data-question-field="subject">
+          <DialogTitle>{form.id ? "Edit Question" : "Add Question"} · {subject || "Choose a subject"}</DialogTitle>
+          {fieldError("subject")}
+        </DialogHeader>
         <div className="question-bank-bengali space-y-4">
           <div className="rounded-lg border border-dashed p-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -277,18 +296,21 @@ function QuestionEditor({
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
               <Label>Question type</Label>
-              <Select value={form.kind} onValueChange={(kind: QuestionBankKind) => onChange({
-                ...form,
-                kind,
-                content: {
-                  ...form.content,
-                  defaultMarks: form.content.defaultMarks ?? 1,
-                  subQuestions: form.content.subQuestions?.length === 4
-                    ? form.content.subQuestions
-                    : PART_LABELS.map((label) => ({ label, prompt: "", marks: 1, modelAnswer: "" })),
-                  options: form.content.options?.length === 4 ? form.content.options : ["", "", "", ""],
-                },
-              })}>
+              <Select value={form.kind} onValueChange={(kind: QuestionBankKind) => {
+                setValidationErrors({});
+                onChange({
+                  ...form,
+                  kind,
+                  content: {
+                    ...form.content,
+                    defaultMarks: form.content.defaultMarks ?? 1,
+                    subQuestions: form.content.subQuestions?.length === 4
+                      ? form.content.subQuestions
+                      : PART_LABELS.map((label) => ({ label, prompt: "", marks: 1, modelAnswer: "" })),
+                    options: form.content.options?.length === 4 ? form.content.options : ["", "", "", ""],
+                  },
+                });
+              }}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="CQ">CQ · Creative</SelectItem>
@@ -299,7 +321,18 @@ function QuestionEditor({
             </div>
             <div className="space-y-2">
               <Label>Chapter</Label>
-              <Input value={form.chapter} onChange={(event) => onChange({ ...form, chapter: event.target.value })} placeholder="Chapter name or number" />
+                <Input
+                  data-question-field="chapter"
+                  aria-invalid={!!validationErrors.chapter}
+                  aria-describedby={validationErrors.chapter ? "question-error-chapter" : undefined}
+                  value={form.chapter}
+                  onChange={(event) => {
+                    clearValidationError("chapter");
+                    onChange({ ...form, chapter: event.target.value });
+                  }}
+                  placeholder="Chapter name or number"
+                />
+                {fieldError("chapter")}
             </div>
           </div>
 
@@ -307,21 +340,43 @@ function QuestionEditor({
             <>
               <div className="space-y-2">
                 <Label>Creative stem / scenario</Label>
-                <Textarea className="question-bank-bengali" rows={4} value={content.stem ?? ""} onChange={(event) => changeContent({ stem: event.target.value })} />
+                <Textarea
+                  className="question-bank-bengali"
+                  data-question-field="stem"
+                  aria-invalid={!!validationErrors.stem}
+                  aria-describedby={validationErrors.stem ? "question-error-stem" : undefined}
+                  rows={4}
+                  value={content.stem ?? ""}
+                  onChange={(event) => {
+                    clearValidationError("stem");
+                    changeContent({ stem: event.target.value });
+                  }}
+                />
+                {fieldError("stem")}
                 <BijoyConversionAction value={content.stem ?? ""} onChange={(stem) => changeContent({ stem })} />
               </div>
               <QuestionImageField label="Stem image (optional)" value={content.stemImageDataUrl} onChange={(stemImageDataUrl) => changeContent({ stemImageDataUrl })} />
-              <div className="space-y-3">
+              <div className="space-y-3" data-question-field="subQuestions">
                 <Label>Sub-questions and marks</Label>
+                {fieldError("subQuestions")}
                 {(content.subQuestions ?? []).map((part, index) => (
                   <div key={part.label} className="grid gap-2 rounded-lg border p-3 sm:grid-cols-[42px_1fr_85px]">
                     <div className="flex items-center justify-center font-bold">{part.label}</div>
                     <div className="space-y-2">
-                      <Textarea className="question-bank-bengali" rows={2} value={part.prompt} placeholder={`${part.label} part`} onChange={(event) => {
+                      <Textarea
+                        className="question-bank-bengali"
+                        data-question-field={`subQuestion-${part.label}`}
+                        aria-invalid={!!validationErrors[`subQuestion-${part.label}`]}
+                        rows={2}
+                        value={part.prompt}
+                        placeholder={`${part.label} part`}
+                        onChange={(event) => {
+                        clearValidationError(`subQuestion-${part.label}`);
                         const subQuestions = [...(content.subQuestions ?? [])];
                         subQuestions[index] = { ...part, prompt: event.target.value };
                         changeContent({ subQuestions });
                       }} />
+                      {fieldError(`subQuestion-${part.label}`)}
                       <BijoyConversionAction value={part.prompt} onChange={(prompt) => {
                         const subQuestions = [...(content.subQuestions ?? [])];
                         subQuestions[index] = { ...part, prompt };
@@ -338,11 +393,24 @@ function QuestionEditor({
                         changeContent({ subQuestions });
                       }} />
                     </div>
-                    <Input type="number" min={1} aria-label={`${part.label} marks`} value={part.marks} onChange={(event) => {
-                      const subQuestions = [...(content.subQuestions ?? [])];
-                      subQuestions[index] = { ...part, marks: Number(event.target.value) };
-                      changeContent({ subQuestions });
-                    }} />
+                    <div className="space-y-1">
+                      <Input
+                        type="number"
+                        min={1}
+                        aria-label={`${part.label} marks`}
+                        data-question-field={`subQuestionMarks-${part.label}`}
+                        aria-invalid={!!validationErrors[`subQuestionMarks-${part.label}`]}
+                        aria-describedby={validationErrors[`subQuestionMarks-${part.label}`] ? `question-error-subQuestionMarks-${part.label}` : undefined}
+                        value={part.marks}
+                        onChange={(event) => {
+                          clearValidationError(`subQuestionMarks-${part.label}`);
+                          const subQuestions = [...(content.subQuestions ?? [])];
+                          subQuestions[index] = { ...part, marks: Number(event.target.value) };
+                          changeContent({ subQuestions });
+                        }}
+                      />
+                      {fieldError(`subQuestionMarks-${part.label}`)}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -351,7 +419,19 @@ function QuestionEditor({
             <>
               <div className="space-y-2">
                 <Label>{form.kind === "MCQ" ? "Question" : "Short question"}</Label>
-                <Textarea className="question-bank-bengali" rows={3} value={content.prompt ?? ""} onChange={(event) => changeContent({ prompt: event.target.value })} />
+                <Textarea
+                  className="question-bank-bengali"
+                  data-question-field="prompt"
+                  aria-invalid={!!validationErrors.prompt}
+                  aria-describedby={validationErrors.prompt ? "question-error-prompt" : undefined}
+                  rows={3}
+                  value={content.prompt ?? ""}
+                  onChange={(event) => {
+                    clearValidationError("prompt");
+                    changeContent({ prompt: event.target.value });
+                  }}
+                />
+                {fieldError("prompt")}
                 <BijoyConversionAction value={content.prompt ?? ""} onChange={(prompt) => changeContent({ prompt })} />
               </div>
               <QuestionImageField label="Question image (optional)" value={content.imageDataUrl} onChange={(imageDataUrl) => changeContent({ imageDataUrl })} />
@@ -360,7 +440,8 @@ function QuestionEditor({
                   {(content.options ?? ["", "", "", ""]).map((option, index) => (
                     <div className="space-y-2" key={index}>
                       <Label>Option {String.fromCharCode(65 + index)}</Label>
-                      <Input className="question-bank-bengali" value={option} onChange={(event) => {
+                      <Input className="question-bank-bengali" data-question-field={`option-${String.fromCharCode(65 + index)}`} aria-invalid={!!validationErrors[`option-${String.fromCharCode(65 + index)}`]} value={option} onChange={(event) => {
+                        clearValidationError(`option-${String.fromCharCode(65 + index)}`);
                         const options = [...(content.options ?? ["", "", "", ""])];
                         options[index] = event.target.value;
                         changeContent({ options, ...(content.correctAnswer === option ? { correctAnswer: event.target.value } : {}) });
@@ -377,8 +458,11 @@ function QuestionEditor({
                   ))}
                   <div className="space-y-2">
                     <Label>Correct option</Label>
-                    <Select value={content.correctAnswer ?? ""} onValueChange={(correctAnswer) => changeContent({ correctAnswer })}>
-                      <SelectTrigger><SelectValue placeholder="Choose answer" /></SelectTrigger>
+                    <Select value={content.correctAnswer ?? ""} onValueChange={(correctAnswer) => {
+                      clearValidationError("correctAnswer");
+                      changeContent({ correctAnswer });
+                    }}>
+                      <SelectTrigger data-question-field="correctAnswer" aria-invalid={!!validationErrors.correctAnswer}><SelectValue placeholder="Choose answer" /></SelectTrigger>
                       <SelectContent>
                         {(content.options ?? []).map((option, index) => (
                           <SelectItem key={index} value={option || `__empty-${index}`} disabled={!option.trim()}>
@@ -387,17 +471,26 @@ function QuestionEditor({
                         ))}
                       </SelectContent>
                     </Select>
+                    {fieldError("correctAnswer")}
                   </div>
                   <div className="space-y-2">
                     <Label>Marks</Label>
-                    <Input type="number" min={1} value={content.defaultMarks ?? 1} onChange={(event) => changeContent({ defaultMarks: Number(event.target.value) })} />
+                    <Input type="number" min={1} data-question-field="defaultMarks" aria-invalid={!!validationErrors.defaultMarks} value={content.defaultMarks ?? 1} onChange={(event) => {
+                      clearValidationError("defaultMarks");
+                      changeContent({ defaultMarks: Number(event.target.value) });
+                    }} />
+                    {fieldError("defaultMarks")}
                   </div>
                 </div>
               ) : (
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div className="space-y-2">
                     <Label>Default marks</Label>
-                    <Input type="number" min={1} value={content.defaultMarks ?? 1} onChange={(event) => changeContent({ defaultMarks: Number(event.target.value) })} />
+                    <Input type="number" min={1} data-question-field="defaultMarks" aria-invalid={!!validationErrors.defaultMarks} value={content.defaultMarks ?? 1} onChange={(event) => {
+                      clearValidationError("defaultMarks");
+                      changeContent({ defaultMarks: Number(event.target.value) });
+                    }} />
+                    {fieldError("defaultMarks")}
                   </div>
                   <div className="space-y-2">
                     <Label>Optional model answer / note</Label>
@@ -411,7 +504,7 @@ function QuestionEditor({
 
           <div className="flex justify-end gap-2 border-t pt-4">
             <Button variant="outline" onClick={onClose}>Cancel</Button>
-            <Button onClick={onSave} disabled={!canSubmitForm(form) || saving}>
+            <Button onClick={validateAndSave} disabled={saving}>
               {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               {form.id ? "Save changes" : "Add to bank"}
             </Button>
@@ -476,13 +569,8 @@ export default function QuestionBankBuilder() {
 
   const saveMutation = useMutation({
     mutationFn: async (form: QuestionForm) => {
-      const data = {
-        batchId: draft.batchId,
-        subject: draft.subject,
-        chapter: form.chapter.trim(),
-        kind: form.kind,
-        content: form.content,
-      };
+      if (!draft.batchId) throw new Error("Select a class before saving.");
+      const data = prepareQuestionBankPayload(form, draft.batchId, draft.subject);
       const response = form.id
         ? await apiRequest("PATCH", `/api/question-bank/${form.id}`, data)
         : await apiRequest("POST", "/api/question-bank", data);

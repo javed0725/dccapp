@@ -131,3 +131,8 @@
   font-family: 'Noto Sans Bengali', var(--font-sans), sans-serif;
   line-height: 1.75;
 }
+
+.question-bank-bengali [aria-invalid="true"] {
+  border-color: hsl(var(--destructive));
+  box-shadow: 0 0 0 1px hsl(var(--destructive) / 0.25);
+}

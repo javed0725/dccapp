@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Languages } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { convertLegacyBijoyText, isLegacyBijoyText } from "@shared/bijoy-text";
@@ -14,6 +14,12 @@ export function BijoyConversionAction({
   const canUndo = !!conversion && value === conversion.converted;
   const isRestored = !!conversion && value === conversion.original;
   const canConvert = isLegacyBijoyText(value);
+
+  useEffect(() => {
+    if (conversion && value !== conversion.original && value !== conversion.converted) {
+      setConversion(null);
+    }
+  }, [conversion, value]);
 
   if (!canUndo && !canConvert) return null;
 

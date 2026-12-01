@@ -8,6 +8,7 @@ import {
 } from "../shared/question-bank.js";
 import { convertLegacyBijoyText, isLegacyBijoyText } from "../shared/bijoy-text.js";
 import { extractQuestionFieldsFromOcr } from "../shared/question-bank-ocr.js";
+import { prepareQuestionBankPayload, validateQuestionForm } from "../shared/question-bank-form.js";
 
 function question(
   id: number,
@@ -102,4 +103,72 @@ test("question-image OCR extracts MCQ prompt and labeled options without saving"
   assert.equal(extracted.prompt, "Which one is correct?");
   assert.deepEqual(extracted.options, ["First", "Second", "Third", "Fourth"]);
   assert.equal(extracted.correctAnswer, "");
+});
+
+test("CQ validation identifies the exact empty part and clean payload omits inactive fields", () => {
+  const form = {
+    kind: "CQ" as const,
+    chapter: "Chapter 7",
+    content: {
+      stem: "Circuit scenario",
+      options: ["", "", "", ""],
+      modelAnswer: "",
+      imageDataUrl: null,
+      stemImageDataUrl: null,
+      subQuestions: [
+        { label: "ক" as const, prompt: "Part one", marks: 1, modelAnswer: "" },
+        { label: "খ" as const, prompt: "", marks: 2, modelAnswer: "" },
+        { label: "গ" as const, prompt: "Part three", marks: 3, modelAnswer: "" },
+        { label: "ঘ" as const, prompt: "Part four", marks: 4, modelAnswer: "" },
+      ],
+    },
+  };
+  assert.deepEqual(validateQuestionForm(form, "Physics"), [
+    { field: "subQuestion-খ", message: "Enter text for part খ." },
+  ]);
+  const payload = prepareQuestionBankPayload(form, 9, "Physics");
+  assert.equal(payload.content.options, undefined);
+  assert.equal(payload.content.imageDataUrl, undefined);
+  assert.equal(payload.content.subQuestions?.[1].modelAnswer, undefined);
+  assert.equal(payload.content.subQuestions?.[1].prompt, "");
+
+  const completeForm = {
+    ...form,
+    content: {
+      ...form.content,
+      subQuestions: form.content.subQuestions.map((part) => ({
+        ...part,
+        prompt: part.prompt || "Reviewed part text",
+      })),
+    },
+  };
+  assert.deepEqual(validateQuestionForm(completeForm, "Physics"), []);
+  assert.equal(prepareQuestionBankPayload(completeForm, 9, "Physics").content.options, undefined);
+});
+
+test("MCQ payload excludes blank CQ-only strings and empty optional model answers", () => {
+  const payload = prepareQuestionBankPayload({
+    kind: "MCQ",
+    chapter: "Chapter 1",
+    content: {
+      prompt: "Choose one",
+      options: ["A", "B", "C", "D"],
+      correctAnswer: "A",
+      defaultMarks: 1,
+      stem: "",
+      subQuestions: (["ক", "খ", "গ", "ঘ"] as const).map((label) => ({
+        label,
+        prompt: "",
+        marks: 1,
+        modelAnswer: "",
+      })),
+      modelAnswer: "",
+      imageDataUrl: null,
+    },
+  }, 9, " Physics ");
+  assert.equal(payload.subject, "Physics");
+  assert.equal(payload.content.subQuestions, undefined);
+  assert.equal(payload.content.stem, undefined);
+  assert.equal(payload.content.modelAnswer, undefined);
+  assert.equal(payload.content.imageDataUrl, undefined);
 });
