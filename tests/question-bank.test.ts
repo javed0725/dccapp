@@ -67,3 +67,11 @@ test("Unicode Bengali and ordinary English are not offered as Bijoy", () => {
   assert.equal(isLegacyBijoyText("বাংলা প্রশ্ন"), false);
   assert.equal(isLegacyBijoyText("Please answer question 3"), false);
 });
+
+test("Bijoy conversion preserves scientific values, units, equations, and English terms", () => {
+  const mixed = "Avgvi 200 m; 0.542 s; 20°C / 30°C; v = u + at; equation F=ma";
+  assert.equal(
+    convertLegacyBijoyText(mixed),
+    "আমার 200 m; 0.542 s; 20°C / 30°C; v = u + at; equation F=ma",
+  );
+});

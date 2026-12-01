@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Languages } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { convertLegacyBijoyText, isLegacyBijoyText } from "@shared/bijoy-text";
@@ -9,22 +10,41 @@ export function BijoyConversionAction({
   value: string;
   onChange: (value: string) => void;
 }) {
-  if (!isLegacyBijoyText(value)) return null;
+  const [conversion, setConversion] = useState<{ original: string; converted: string } | null>(null);
+  const canUndo = !!conversion && value === conversion.converted;
+  const isRestored = !!conversion && value === conversion.original;
+  const canConvert = isLegacyBijoyText(value);
+
+  if (!canUndo && !canConvert) return null;
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-sky-500/30 bg-sky-500/5 px-3 py-2">
       <p className="text-xs text-muted-foreground">
-        This looks like legacy Bijoy / SutonnyMJ text.
+        {canUndo
+          ? "Converted text. You can restore the original Bijoy text."
+          : isRestored
+            ? "Original text restored."
+            : "Legacy Bijoy / SutonnyMJ text detected."}
       </p>
-      <Button
-        type="button"
-        size="sm"
-        variant="outline"
-        onClick={() => onChange(convertLegacyBijoyText(value))}
-      >
-        <Languages className="mr-2 h-4 w-4" />
-        Convert Bijoy to Unicode
-      </Button>
+      {canUndo ? (
+        <Button type="button" size="sm" variant="outline" onClick={() => onChange(conversion.original)}>
+          Undo conversion
+        </Button>
+      ) : (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            const converted = convertLegacyBijoyText(value);
+            setConversion({ original: value, converted });
+            onChange(converted);
+          }}
+        >
+          <Languages className="mr-2 h-4 w-4" />
+          {isRestored ? "Convert again" : "Convert Bijoy to Unicode"}
+        </Button>
+      )}
     </div>
   );
 }
