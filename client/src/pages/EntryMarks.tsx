@@ -25,6 +25,7 @@ import {
   downloadAllIndividualMarksheetsPdf,
   downloadClassResultSheetPdf,
 } from "@/lib/class-result-pdf";
+import QuestionBankBuilder from "@/components/QuestionBankBuilder";
 
 function getGrade(obtained: number, total: number): { grade: string; gp: number } {
   if (obtained === -1) return { grade: "ABS", gp: 0.0 };
@@ -121,7 +122,7 @@ export default function EntryMarks() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
-  const [mode, setMode] = useState<"single" | "model">("single");
+  const [mode, setMode] = useState<"single" | "model" | "paper">("single");
 
   const [selectedBatchId, setSelectedBatchId] = useState("");
   const [selectedShift, setSelectedShift] = useState("all");
@@ -831,7 +832,18 @@ export default function EntryMarks() {
           >
             <ClipboardList className="w-4 h-4" /> Model Test
           </Button>
+          {!isStudent && (
+            <Button
+              variant={mode === "paper" ? "default" : "ghost"}
+              onClick={() => setMode("paper")}
+              className="gap-2 rounded-lg"
+            >
+              <BookOpen className="w-4 h-4" /> Question Bank & Paper Builder
+            </Button>
+          )}
         </div>
+
+        {mode === "paper" && !isStudent && <QuestionBankBuilder />}
 
         {/* ── SUBJECT-WISE TAB ── */}
         {mode === "single" && (

@@ -83,6 +83,19 @@ const ADMIN_ONLY_MESSAGE =
 const ROLE_FORBIDDEN_MESSAGE =
   "You don't have permission to perform this action.";
 
+function requireEducator(req: Request, res: Response): boolean {
+  if (!req.isAuthenticated()) {
+    res.status(401).json({ message: SESSION_EXPIRED_MESSAGE });
+    return false;
+  }
+  const user = req.user as any;
+  if (user.role !== "teacher" && user.role !== "admin" && !user.isAuthority) {
+    res.status(403).json({ message: ROLE_FORBIDDEN_MESSAGE });
+    return false;
+  }
+  return true;
+}
+
 const admissionOptionPayloadSchema = z.object({
   type: z.enum(admissionOptionTypes),
   name: z.string().trim().min(1).max(100),
@@ -1144,6 +1157,144 @@ export async function registerRoutes(
   });
 
   // Results Routes
+  const questionImageSchema = z.string()
+    .max(1_500_000, "Images must be compressed before upload")
+    .regex(/^data:image\/(?:jpeg|png|webp);base64,/, "Use a JPEG, PNG, or WebP image")
+    .nullable()
+    .optional();
+  const questionContentSchema = z.object({
+    prompt: z.string().trim().max(8000).optional(),
+    stem: z.string().trim().max(12000).optional(),
+    imageDataUrl: questionImageSchema,
+    stemImageDataUrl: questionImageSchema,
+    options: z.array(z.string().trim().min(1).max(1000)).length(4).optional(),
+    correctAnswer: z.string().trim().max(1000).optional(),
+    modelAnswer: z.string().trim().max(8000).optional(),
+    defaultMarks: z.number().int().min(1).max(1000).optional(),
+    subQuestions: z.array(z.object({
+      label: z.enum(["ক", "খ", "গ", "ঘ"]),
+      prompt: z.string().trim().min(1).max(4000),
+      marks: z.number().int().min(1).max(1000),
+      modelAnswer: z.string().trim().max(4000).optional(),
+    })).length(4).optional(),
+  });
+  const questionBankPayloadSchema = z.object({
+    batchId: z.number().int().positive(),
+    subject: z.string().trim().min(1).max(120),
+    chapter: z.string().trim().min(1).max(160),
+    kind: z.enum(["CQ", "SQ", "MCQ"]),
+    content: questionContentSchema,
+  }).superRefine((item, context) => {
+    const content = item.content;
+    if (item.kind === "MCQ") {
+      if (!content.prompt) context.addIssue({ code: z.ZodIssueCode.custom, path: ["content", "prompt"], message: "Enter the MCQ question." });
+      if (!content.options || content.options.length !== 4) context.addIssue({ code: z.ZodIssueCode.custom, path: ["content", "options"], message: "Enter all four MCQ options." });
+      if (!content.correctAnswer || !content.options?.includes(content.correctAnswer)) {
+        context.addIssue({ code: z.ZodIssueCode.custom, path: ["content", "correctAnswer"], message: "Choose one of the four options as the answer." });
+      }
+      if (!content.defaultMarks) context.addIssue({ code: z.ZodIssueCode.custom, path: ["content", "defaultMarks"], message: "Set the marks for this MCQ." });
+    } else if (item.kind === "SQ") {
+      if (!content.prompt) context.addIssue({ code: z.ZodIssueCode.custom, path: ["content", "prompt"], message: "Enter the short question." });
+      if (!content.defaultMarks) context.addIssue({ code: z.ZodIssueCode.custom, path: ["content", "defaultMarks"], message: "Set the default marks." });
+    } else {
+      if (!content.stem) context.addIssue({ code: z.ZodIssueCode.custom, path: ["content", "stem"], message: "Enter the creative-question stem." });
+      if (!content.subQuestions || content.subQuestions.length !== 4) {
+        context.addIssue({ code: z.ZodIssueCode.custom, path: ["content", "subQuestions"], message: "Add all four CQ parts." });
+      }
+    }
+  });
+
+  app.get("/api/question-bank/subjects", async (req, res) => {
+    if (!requireEducator(req, res)) return;
+    const batchId = Number(req.query.batchId);
+    if (!Number.isInteger(batchId) || batchId < 1) return res.status(400).json({ message: "Select a valid class." });
+    try {
+      const [masterSubjects, results, questions] = await Promise.all([
+        storage.getSubjectMasterList(),
+        storage.getResults(),
+        storage.getQuestionBankItems({ batchId }),
+      ]);
+      const subjectNames = new Set<string>();
+      for (const entry of masterSubjects) {
+        if (entry.batchId === null || entry.batchId === batchId) subjectNames.add(entry.name.trim());
+      }
+      for (const result of results) {
+        if (result.batchId === batchId && result.subject?.trim()) subjectNames.add(result.subject.trim());
+      }
+      for (const question of questions) subjectNames.add(question.subject.trim());
+      res.json(Array.from(subjectNames).sort((a, b) => a.localeCompare(b)));
+    } catch (error) {
+      console.error("[GET /api/question-bank/subjects]", error);
+      res.status(500).json({ message: "Failed to load subjects for this class." });
+    }
+  });
+
+  app.get("/api/question-bank", async (req, res) => {
+    if (!requireEducator(req, res)) return;
+    const batchId = Number(req.query.batchId);
+    const subject = String(req.query.subject ?? "").trim();
+    if (!Number.isInteger(batchId) || batchId < 1 || !subject) {
+      return res.status(400).json({ message: "Choose a class and subject." });
+    }
+    try {
+      res.json(await storage.getQuestionBankItems({ batchId, subject }));
+    } catch (error) {
+      console.error("[GET /api/question-bank]", error);
+      res.status(500).json({ message: "Failed to load the question bank." });
+    }
+  });
+
+  app.post("/api/question-bank", async (req, res) => {
+    if (!requireEducator(req, res)) return;
+    const parsed = questionBankPayloadSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: parsed.error.issues[0]?.message || "Invalid question." });
+    if (!(await storage.getBatches()).some((batch) => batch.id === parsed.data.batchId)) {
+      return res.status(400).json({ message: "Select a valid class." });
+    }
+    try {
+      const item = await storage.createQuestionBankItem({
+        ...parsed.data,
+        createdByUserId: (req.user as any).id,
+      });
+      res.status(201).json(item);
+    } catch (error) {
+      console.error("[POST /api/question-bank]", error);
+      res.status(500).json({ message: "Failed to save the question." });
+    }
+  });
+
+  app.patch("/api/question-bank/:id", async (req, res) => {
+    if (!requireEducator(req, res)) return;
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id < 1) return res.status(400).json({ message: "Invalid question id." });
+    const parsed = questionBankPayloadSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: parsed.error.issues[0]?.message || "Invalid question." });
+    if (!(await storage.getBatches()).some((batch) => batch.id === parsed.data.batchId)) {
+      return res.status(400).json({ message: "Select a valid class." });
+    }
+    try {
+      const item = await storage.updateQuestionBankItem(id, parsed.data);
+      if (!item) return res.status(404).json({ message: "Question not found." });
+      res.json(item);
+    } catch (error) {
+      console.error("[PATCH /api/question-bank]", error);
+      res.status(500).json({ message: "Failed to update the question." });
+    }
+  });
+
+  app.delete("/api/question-bank/:id", async (req, res) => {
+    if (!requireEducator(req, res)) return;
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id < 1) return res.status(400).json({ message: "Invalid question id." });
+    try {
+      await storage.deleteQuestionBankItem(id);
+      res.sendStatus(204);
+    } catch (error) {
+      console.error("[DELETE /api/question-bank]", error);
+      res.status(500).json({ message: "Failed to delete the question." });
+    }
+  });
+
   app.get("/api/results", async (req, res) => {
     if (!requireAuth(req, res)) return;
     const user = req.user as any;

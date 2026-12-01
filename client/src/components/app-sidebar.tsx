@@ -45,7 +45,7 @@ export const AppSidebar = memo(function AppSidebar({ effectiveRole, user }: AppS
     { title: "Home", url: "/", icon: LayoutDashboard, roles: ["admin"] },
     { title: "Home", url: "/admission", icon: Home, roles: ["teacher"] },
     { title: "Payment", url: "/income", icon: Wallet, roles: ["teacher", "admin"] },
-    { title: "Results", url: "/results", icon: FileCheck, roles: ["teacher", "student"] },
+    { title: "Results", url: "/results", icon: FileCheck, roles: ["teacher", "student", "admin"] },
     { title: "Attendance", url: "/attendance", icon: ClipboardCheck, roles: ["teacher", "admin"] },
     { title: "Finance", url: "/finance", icon: Receipt, roles: ["admin"] },
     { title: "Manage", url: "/manage", icon: Settings, roles: ["admin"] },

@@ -1,7 +1,8 @@
-import { pgTable, text, serial, integer, timestamp, boolean, json, decimal, uniqueIndex } from "drizzle-orm/pg-core";
+import { pgTable, text, serial, integer, timestamp, boolean, json, decimal, index, uniqueIndex } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
+import type { QuestionBankContent, QuestionBankKind } from "./question-bank.js";
 
 export const users = pgTable("users", {
   id: serial("id").primaryKey(),
@@ -111,6 +112,30 @@ export const results = pgTable("results", {
   isModelTest: boolean("is_model_test").notNull().default(false),
   modelTestGroupId: text("model_test_group_id"),
   date: timestamp("date").defaultNow().notNull(),
+});
+
+export const questionBankItems = pgTable("question_bank_items", {
+  id: serial("id").primaryKey(),
+  batchId: integer("batch_id").references(() => batches.id).notNull(),
+  subject: text("subject").notNull(),
+  chapter: text("chapter").notNull(),
+  kind: text("kind").$type<QuestionBankKind>().notNull(),
+  content: json("content").$type<QuestionBankContent>().notNull(),
+  createdByUserId: integer("created_by_user_id").references(() => users.id),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => ({
+  classSubjectChapterIndex: index("question_bank_class_subject_chapter_idx").on(
+    table.batchId,
+    table.subject,
+    table.chapter,
+  ),
+}));
+
+export const insertQuestionBankItemSchema = createInsertSchema(questionBankItems).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
 });
 
 export type OmrSetCode = "ক" | "খ" | "গ" | "ঘ";
@@ -296,6 +321,15 @@ export type Income = typeof incomes.$inferSelect;
 export type Expense = typeof expenses.$inferSelect;
 export type Deposit = typeof deposits.$inferSelect;
 export type Result = typeof results.$inferSelect;
+export type QuestionBankItem = typeof questionBankItems.$inferSelect;
+export type InsertQuestionBankItem = {
+  batchId: number;
+  subject: string;
+  chapter: string;
+  kind: QuestionBankKind;
+  content: QuestionBankContent;
+  createdByUserId?: number | null;
+};
 export type Attendance = typeof attendance.$inferSelect;
 export type InsertAttendance = typeof attendance.$inferInsert;
 

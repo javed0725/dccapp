@@ -1,0 +1,1 @@
+CREATE INDEX "question_bank_class_subject_chapter_idx" ON "question_bank_items" USING btree ("batch_id","subject","chapter");

@@ -1,6 +1,6 @@
 import { db } from "./db.js";
 import { 
-  incomes, expenses, deposits, batches, admissionOptions, subjectMasterList, students, users, results, modelTestDrafts, notifications, siteSettings,
+  incomes, expenses, deposits, batches, admissionOptions, subjectMasterList, students, users, results, questionBankItems, modelTestDrafts, notifications, siteSettings,
   collectionTracking, collectionClearEvents, attendance, zktecoLogs, classRoutines,
   type Income, type InsertIncome, 
   type Expense, type InsertExpense,
@@ -11,6 +11,7 @@ import {
   type Student, type InsertStudent,
   type User, type InsertUser,
   type Result, type InsertResult,
+  type QuestionBankItem, type InsertQuestionBankItem,
   type ModelTestDraft,
   type ModelTestSubject,
   type Notification,
@@ -81,6 +82,12 @@ export interface IStorage {
   deleteResult(id: number): Promise<void>;
   deleteResultsByGroupIdAndSubject(groupId: string, subject: string): Promise<void>;
   deleteResultsByExam(batchId: number, examName: string, subject?: string): Promise<number>;
+
+  // Question Bank
+  getQuestionBankItems(filter?: { batchId?: number; subject?: string }): Promise<QuestionBankItem[]>;
+  createQuestionBankItem(data: InsertQuestionBankItem): Promise<QuestionBankItem>;
+  updateQuestionBankItem(id: number, data: Omit<InsertQuestionBankItem, "createdByUserId">): Promise<QuestionBankItem | undefined>;
+  deleteQuestionBankItem(id: number): Promise<void>;
 
   // Attendance
   upsertAttendance(data: { date: string; batchId: number; teacherId: number | null; subject?: string; academicGroup?: string; shift?: string; absentStudentIds: number[]; totalStudents: number; }): Promise<Attendance>;
@@ -469,6 +476,35 @@ export class DatabaseStorage implements IStorage {
     if (subject) conditions.push(eq(results.subject, subject));
     const deleted = await db.delete(results).where(and(...conditions)).returning({ id: results.id });
     return deleted.length;
+  }
+
+  async getQuestionBankItems(filter: { batchId?: number; subject?: string } = {}): Promise<QuestionBankItem[]> {
+    const conditions = [];
+    if (filter.batchId !== undefined) conditions.push(eq(questionBankItems.batchId, filter.batchId));
+    if (filter.subject) conditions.push(eq(questionBankItems.subject, filter.subject));
+    return db.select().from(questionBankItems)
+      .where(conditions.length ? and(...conditions) : undefined)
+      .orderBy(asc(questionBankItems.chapter), desc(questionBankItems.createdAt));
+  }
+
+  async createQuestionBankItem(data: InsertQuestionBankItem): Promise<QuestionBankItem> {
+    const [item] = await db.insert(questionBankItems).values(data).returning();
+    return item;
+  }
+
+  async updateQuestionBankItem(
+    id: number,
+    data: Omit<InsertQuestionBankItem, "createdByUserId">,
+  ): Promise<QuestionBankItem | undefined> {
+    const [item] = await db.update(questionBankItems)
+      .set({ ...data, updatedAt: new Date() })
+      .where(eq(questionBankItems.id, id))
+      .returning();
+    return item;
+  }
+
+  async deleteQuestionBankItem(id: number): Promise<void> {
+    await db.delete(questionBankItems).where(eq(questionBankItems.id, id));
   }
 
   async saveModelTestSubjectMarks(
