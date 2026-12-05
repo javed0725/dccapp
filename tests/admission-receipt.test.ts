@@ -8,7 +8,9 @@ import {
   isValidHttpsUrl,
   parseAdmissionWhatsappLinks,
 } from "../client/src/lib/admission-links.js";
+import { getAdmissionReceiptContactNumbers } from "../client/src/lib/admission-receipt.js";
 import { buildAdmissionReceiptPdf } from "../client/src/lib/admission-receipt-pdf.js";
+import { DEFAULT_LANDING_ADDRESS, getLandingAddress } from "../client/src/lib/landing-settings.js";
 import type { AdmissionReceiptData } from "../client/src/lib/admission-receipt.js";
 
 test("uses the WhatsApp invite for the admitted batch and one global Facebook page", () => {
@@ -36,6 +38,27 @@ test("invalid saved links do not produce QR destinations", () => {
     whatsappGroupUrl: null,
     facebookPageUrl: null,
   });
+});
+
+test("receipt footer keeps only the selected three contact numbers in the requested order", () => {
+  assert.deepEqual(getAdmissionReceiptContactNumbers([
+    "+8801611-913919",
+    "+880 1642-778554",
+    "01814362956",
+    "+880 1580-441668",
+    "+880 1869-240029",
+  ]), ["01814362956", "+880 1869-240029", "+880 1642-778554"]);
+});
+
+test("landing address uses the exact corrected coaching center address", () => {
+  assert.equal(
+    DEFAULT_LANDING_ADDRESS,
+    "Khotija Bhavan, Opposite to Bhumi Office (Lane beside Shahid Computer), Jaldi, Banshkhali, Chattogram",
+  );
+  assert.equal(
+    getLandingAddress("Khotija Bhavan, Opposite of Land Office\n(Lane beside Shahid Computer)\nJaldi, Banhskhali, Chattogram"),
+    DEFAULT_LANDING_ADDRESS,
+  );
 });
 
 test("builds one A5 PDF with both receipt copies and QR images", async () => {

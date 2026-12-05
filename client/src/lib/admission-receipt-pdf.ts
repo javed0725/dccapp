@@ -1,4 +1,5 @@
 import { jsPDF } from "jspdf";
+import { getAdmissionReceiptContactNumbers } from "@/lib/admission-receipt";
 
 export type AdmissionReceiptPdfData = {
   name: string;
@@ -43,15 +44,15 @@ function drawField(
   pdf.roundedRect(x, y, width, height, 1, 1, "FD");
 
   pdf.setFont("helvetica", "bold");
-  pdf.setFontSize(compact ? 4.6 : 5.2);
+  pdf.setFontSize(compact ? 5.2 : 6.2);
   pdf.setTextColor(100, 116, 139);
-  pdf.text(label.toUpperCase(), x + 2, y + (compact ? 2 : 2.4));
+  pdf.text(label.toUpperCase(), x + 2, y + (compact ? 2.1 : 2.6));
 
-  pdf.setFont("helvetica", "normal");
-  pdf.setFontSize(compact ? 6.1 : 7.2);
+  pdf.setFont("helvetica", "bold");
+  pdf.setFontSize(compact ? 7 : 8.4);
   pdf.setTextColor(23, 32, 51);
   const lines = pdf.splitTextToSize(value || "—", width - 4).slice(0, compact ? 1 : 2);
-  pdf.text(lines, x + 2, y + (compact ? 5.1 : 5.4));
+  pdf.text(lines, x + 2, y + (compact ? 5.4 : 5.8));
 }
 
 function drawQrCard(
@@ -79,12 +80,12 @@ function drawQrCard(
   const textX = x + height;
   const textWidth = width - height - 2;
   pdf.setFont("helvetica", "bold");
-  pdf.setFontSize(6.2);
+  pdf.setFontSize(7.2);
   pdf.setTextColor(36, 59, 99);
   pdf.text(pdf.splitTextToSize(title, textWidth).slice(0, 2), textX, y + height * 0.38);
 
-  pdf.setFont("helvetica", "normal");
-  pdf.setFontSize(5.8);
+  pdf.setFont("helvetica", "bold");
+  pdf.setFontSize(6.6);
   pdf.setTextColor(100, 116, 139);
   pdf.text(pdf.splitTextToSize(note, textWidth).slice(0, 2), textX, y + height * 0.7);
 }
@@ -98,7 +99,10 @@ function drawReceiptCopy(
   x: number,
   width: number,
   height: number,
+  logoDataUrl?: string,
 ) {
+  pdf.setFillColor(255, 255, 255);
+  pdf.roundedRect(x, y, width, height, 1.5, 1.5, "F");
   pdf.setDrawColor(36, 59, 99);
   pdf.setLineWidth(0.45);
   pdf.roundedRect(x, y, width, height, 1.5, 1.5, "S");
@@ -108,12 +112,27 @@ function drawReceiptCopy(
   const centerX = x + width / 2;
   pdf.setFont("helvetica", "bold");
   const compact = copyName === "Office Copy";
-  pdf.setFontSize(compact ? 11 : 14);
+  const brandFontSize = compact ? 12 : 16;
+  const logoSize = compact ? 8 : 10;
+  pdf.setFontSize(brandFontSize);
   pdf.setTextColor(24, 43, 75);
-  pdf.text("Dynamic Coaching Center", centerX, y + (compact ? 7 : 8.5), { align: "center" });
+  const brandName = "Dynamic Coaching Center";
+  const brandWidth = pdf.getTextWidth(brandName);
+  const brandX = centerX - (logoSize + 2 + brandWidth) / 2;
+
+  if (!compact && logoDataUrl) {
+    pdf.setGState(pdf.GState({ opacity: 0.055 }));
+    pdf.addImage(logoDataUrl, "JPEG", centerX - 31, y + 39, 62, 62);
+    pdf.setGState(pdf.GState({ opacity: 1 }));
+  }
+
+  if (logoDataUrl) {
+    pdf.addImage(logoDataUrl, "JPEG", brandX, y + (compact ? 2 : 3), logoSize, logoSize);
+  }
+  pdf.text(brandName, brandX + logoSize + 2, y + (compact ? 7.8 : 9.8));
 
   pdf.setFont("helvetica", "bold");
-  pdf.setFontSize(6.2);
+  pdf.setFontSize(7);
   pdf.setTextColor(100, 116, 139);
   pdf.text("STUDENT ADMISSION RECEIPT", centerX, y + (compact ? 10.3 : 12.2), { align: "center" });
 
@@ -140,7 +159,7 @@ function drawReceiptCopy(
     ["Admission Date & Time", formatDateTime(data.admissionDate)],
     ["Admitting Teacher", data.admittingTeacher || "Not recorded"],
   ];
-  const fieldHeight = compact ? 7.2 : 10;
+  const fieldHeight = compact ? 7.6 : 10.5;
   const rowStart = y + (compact ? 17.3 : 22);
   const rowGap = compact ? 9.1 : 11;
 
@@ -195,23 +214,23 @@ function drawReceiptCopy(
   pdf.setDrawColor(226, 232, 240);
   pdf.setLineWidth(0.2);
   if (copyName === "Applicant Copy") {
-    const footerY = y + height - 15;
+    const footerY = y + height - 21;
     pdf.line(x + 4, footerY, x + width - 4, footerY);
-    pdf.setFont("helvetica", "normal");
-    pdf.setFontSize(5.3);
-    pdf.setTextColor(71, 85, 105);
-    const contactNumbers = Array.from(new Set((data.contactNumbers ?? []).map((number) => number.trim()).filter(Boolean)));
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(8);
+    pdf.setTextColor(23, 32, 51);
+    const contactNumbers = getAdmissionReceiptContactNumbers(data.contactNumbers);
     const contactLine = contactNumbers.length
       ? `Contact: ${contactNumbers.join(" · ")}`
       : "Contact: Please contact the coaching center office.";
-    pdf.text(pdf.splitTextToSize(contactLine, width - 8).slice(0, 1), x + 4, footerY + 3);
+    pdf.text(pdf.splitTextToSize(contactLine, width - 8).slice(0, 1), x + 4, footerY + 3.8);
     const addressLine = data.coachingAddress?.trim()
       ? `Address: ${data.coachingAddress.trim().replace(/\s*\n\s*/g, ", ")}`
-      : "Address: Please contact the coaching center office.";
-    pdf.setFontSize(5);
-    pdf.text(pdf.splitTextToSize(addressLine, width - 8).slice(0, 2), x + 4, footerY + 6.2);
-    pdf.setFontSize(4.8);
-    pdf.setTextColor(100, 116, 139);
+      : "Address: Khotija Bhavan, Opposite to Bhumi Office (Lane beside Shahid Computer), Jaldi, Banshkhali, Chattogram";
+    pdf.setFontSize(8);
+    pdf.text(pdf.splitTextToSize(addressLine, width - 8).slice(0, 2), x + 4, footerY + 8.2);
+    pdf.setFontSize(6.2);
+    pdf.setTextColor(51, 65, 85);
     pdf.text(`Dynamic Coaching Center · Receipt ${data.id}`, centerX, y + height - 2.3, { align: "center" });
   } else {
     pdf.line(x + 4, y + height - 5.5, x + width - 4, y + height - 5.5);
@@ -225,28 +244,38 @@ function drawReceiptCopy(
 export function buildAdmissionReceiptPdf(
   data: AdmissionReceiptPdfData,
   qrImages: AdmissionReceiptQrImages,
+  logoDataUrl?: string,
 ) {
   const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a5", compress: true });
   const pageWidth = pdf.internal.pageSize.getWidth();
   const marginX = 6;
   const cardWidth = pageWidth - marginX * 2;
   const topY = 4;
+  const copyGap = 4;
   const printableHeight = 202;
-  const officeHeight = printableHeight / 3;
-  const applicantHeight = printableHeight * 2 / 3;
+  const copyHeight = printableHeight - copyGap;
+  const officeHeight = copyHeight / 3;
+  const applicantHeight = copyHeight * 2 / 3;
   const firstY = topY;
-  const cutY = firstY + officeHeight;
-  const secondY = cutY;
+  const cutY = firstY + officeHeight + copyGap / 2;
+  const secondY = firstY + officeHeight + copyGap;
 
-  drawReceiptCopy(pdf, data, qrImages, "Office Copy", firstY, marginX, cardWidth, officeHeight);
+  drawReceiptCopy(pdf, data, qrImages, "Office Copy", firstY, marginX, cardWidth, officeHeight, logoDataUrl);
 
-  drawReceiptCopy(pdf, data, qrImages, "Applicant Copy", secondY, marginX, cardWidth, applicantHeight);
+  drawReceiptCopy(pdf, data, qrImages, "Applicant Copy", secondY, marginX, cardWidth, applicantHeight, logoDataUrl);
 
   pdf.setDrawColor(148, 163, 184);
   pdf.setLineWidth(0.25);
   for (let dashX = marginX; dashX < pageWidth - marginX; dashX += 2.6) {
+    if (Math.abs(dashX + 0.6 - pageWidth / 2) < 6) continue;
     pdf.line(dashX, cutY, Math.min(dashX + 1.25, pageWidth - marginX), cutY);
   }
+  pdf.setDrawColor(71, 85, 105);
+  pdf.setLineWidth(0.35);
+  pdf.circle(pageWidth / 2 - 2, cutY - 0.8, 1, "S");
+  pdf.circle(pageWidth / 2 - 2, cutY + 0.8, 1, "S");
+  pdf.line(pageWidth / 2 - 1.2, cutY - 0.2, pageWidth / 2 + 3.2, cutY + 1.8);
+  pdf.line(pageWidth / 2 - 1.2, cutY + 0.2, pageWidth / 2 + 3.2, cutY - 1.8);
 
   pdf.setProperties({
     title: `Admission receipt - ${data.name}`,
@@ -259,8 +288,9 @@ export function buildAdmissionReceiptPdf(
 export function downloadAdmissionReceiptPdf(
   data: AdmissionReceiptPdfData,
   qrImages: AdmissionReceiptQrImages,
+  logoDataUrl?: string,
 ) {
-  const pdf = buildAdmissionReceiptPdf(data, qrImages);
+  const pdf = buildAdmissionReceiptPdf(data, qrImages, logoDataUrl);
   const safeName = data.name
     .normalize("NFKD")
     .replace(/[^\w-]+/g, "-")

@@ -25,7 +25,7 @@ import {
   Search,
 } from "lucide-react";
 import { SiFacebook, SiWhatsapp } from "react-icons/si";
-import { DEFAULT_LANDING_ADDRESS, LANDING_ADDRESS_KEY } from "@/lib/landing-settings";
+import { getLandingAddress, LANDING_ADDRESS_KEY } from "@/lib/landing-settings";
 import coachingLogo from "@assets/IMG_20260126_081644_1769393818079.jpg";
 import heroBg from "@assets/hero-bg.webp";
 import aboutPhoto2 from "@assets/PXL_20251115_062454776~2_1776221702373.jpg";
@@ -1083,7 +1083,7 @@ function ContactSection() {
   const { data: settings } = useQuery<Record<string, string>>({
     queryKey: ["/api/settings"],
   });
-  const address = settings?.[LANDING_ADDRESS_KEY]?.trim() || DEFAULT_LANDING_ADDRESS;
+  const address = getLandingAddress(settings?.[LANDING_ADDRESS_KEY]);
 
   return (
     <section id="contact" className="py-20 bg-white">

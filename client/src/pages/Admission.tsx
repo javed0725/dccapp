@@ -24,7 +24,9 @@ import { AdmissionReceipt } from "@/components/AdmissionReceipt";
 import { getAdmissionReceiptLinks } from "@/lib/admission-links";
 import { LANDING_ADDRESS_KEY } from "@/lib/landing-settings";
 import { downloadAdmissionReceiptPdf } from "@/lib/admission-receipt-pdf";
-import type { AdmissionReceiptData, AdmissionReceiptQrImages } from "@/lib/admission-receipt";
+import { admissionReceiptLogo } from "@/lib/admission-receipt-logo";
+import { getAdmissionReceiptContactNumbers, type AdmissionReceiptData, type AdmissionReceiptQrImages } from "@/lib/admission-receipt";
+import { getLandingAddress } from "@/lib/landing-settings";
 
 const studentFormSchema = insertStudentSchema.extend({
   batchId: z.coerce.number().min(1, "Select a batch"),
@@ -214,8 +216,8 @@ export default function Admission() {
           shift: student.shift || null,
           admissionDate,
           admittingTeacher: selectedAdmittingTeacher.name,
-           contactNumbers: contactData?.phoneNumbers ?? [],
-           coachingAddress: receiptSettings?.[LANDING_ADDRESS_KEY]?.trim() || null,
+            contactNumbers: getAdmissionReceiptContactNumbers(contactData?.phoneNumbers),
+            coachingAddress: getLandingAddress(receiptSettings?.[LANDING_ADDRESS_KEY]),
           ...getAdmissionReceiptLinks(receiptSettings ?? {}, batchId),
         });
         toast({
@@ -832,7 +834,7 @@ export default function Admission() {
                     variant="outline"
                     className="w-full gap-2"
                     disabled={!receiptQrReady}
-                    onClick={() => downloadAdmissionReceiptPdf(admittedStudent, receiptQrImages)}
+                    onClick={() => downloadAdmissionReceiptPdf(admittedStudent, receiptQrImages, admissionReceiptLogo)}
                   >
                     <Download className="h-4 w-4" />
                     {receiptQrReady ? "Download PDF" : "Preparing QR codes…"}

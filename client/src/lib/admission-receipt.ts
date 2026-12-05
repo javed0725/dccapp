@@ -1,3 +1,18 @@
+export const ADMISSION_RECEIPT_CONTACT_NUMBERS = [
+  { digits: "01814362956", display: "01814362956" },
+  { digits: "8801869240029", display: "+880 1869-240029" },
+  { digits: "8801642778554", display: "+880 1642-778554" },
+] as const;
+
+export function getAdmissionReceiptContactNumbers(numbers?: string[]): string[] {
+  const availableDigits = new Set(
+    (numbers ?? []).map((number) => number.replace(/\D/g, "")).filter(Boolean),
+  );
+  return ADMISSION_RECEIPT_CONTACT_NUMBERS
+    .filter((contact) => availableDigits.has(contact.digits))
+    .map((contact) => contact.display);
+}
+
 export type AdmissionReceiptData = {
   receiptId: string;
   id: number;

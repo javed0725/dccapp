@@ -30,7 +30,7 @@ import {
   isValidHttpsUrl,
   parseAdmissionWhatsappLinks,
 } from "@/lib/admission-links";
-import { DEFAULT_LANDING_ADDRESS, LANDING_ADDRESS_KEY } from "@/lib/landing-settings";
+import { DEFAULT_LANDING_ADDRESS, getLandingAddress, LANDING_ADDRESS_KEY } from "@/lib/landing-settings";
 
 const studentFormSchema = insertStudentSchema.extend({
   batchId: z.coerce.number().min(1, "Select a batch"),
@@ -87,7 +87,7 @@ export default function ManageData() {
     if (!siteSettings) return;
     setFacebookPageUrl(siteSettings[ADMISSION_FACEBOOK_PAGE_KEY] ?? "");
     setWhatsappGroupLinks(parseAdmissionWhatsappLinks(siteSettings[ADMISSION_WHATSAPP_LINKS_KEY]));
-    setLandingAddress(siteSettings[LANDING_ADDRESS_KEY] ?? DEFAULT_LANDING_ADDRESS);
+    setLandingAddress(getLandingAddress(siteSettings[LANDING_ADDRESS_KEY]));
   }, [siteSettings]);
 
   const saveAdmissionLinksMutation = useMutation({
