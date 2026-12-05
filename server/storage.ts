@@ -34,6 +34,7 @@ export interface IStorage {
   getUser(id: number): Promise<User | undefined>;
   getUserByUsername(username: string): Promise<User | undefined>;
   getUsers(): Promise<User[]>;
+  getAdmissionReceiptContactNumbers(): Promise<string[]>;
   createUser(user: InsertUser): Promise<User>;
   
   getBatches(): Promise<Batch[]>;
@@ -268,6 +269,18 @@ export class DatabaseStorage implements IStorage {
 
   async getUsers(): Promise<User[]> {
     return await db.select().from(users);
+  }
+
+  async getAdmissionReceiptContactNumbers(): Promise<string[]> {
+    const accounts = await db.select({ mobileNumber: users.mobileNumber })
+      .from(users)
+      .where(inArray(users.role, ["admin", "teacher"]))
+      .orderBy(asc(users.id));
+    return Array.from(new Set(
+      accounts
+        .map(({ mobileNumber }) => mobileNumber?.trim())
+        .filter((mobileNumber): mobileNumber is string => Boolean(mobileNumber)),
+    ));
   }
 
   async getTeachers(): Promise<User[]> {

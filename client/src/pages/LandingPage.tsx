@@ -25,6 +25,7 @@ import {
   Search,
 } from "lucide-react";
 import { SiFacebook, SiWhatsapp } from "react-icons/si";
+import { DEFAULT_LANDING_ADDRESS, LANDING_ADDRESS_KEY } from "@/lib/landing-settings";
 import coachingLogo from "@assets/IMG_20260126_081644_1769393818079.jpg";
 import heroBg from "@assets/hero-bg.webp";
 import aboutPhoto2 from "@assets/PXL_20251115_062454776~2_1776221702373.jpg";
@@ -1079,6 +1080,11 @@ function ResultsSection() {
 /* ─── CONTACT ───────────────────────────────────────────────── */
 
 function ContactSection() {
+  const { data: settings } = useQuery<Record<string, string>>({
+    queryKey: ["/api/settings"],
+  });
+  const address = settings?.[LANDING_ADDRESS_KEY]?.trim() || DEFAULT_LANDING_ADDRESS;
+
   return (
     <section id="contact" className="py-20 bg-white">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -1102,10 +1108,8 @@ function ContactSection() {
               </div>
               <div>
                 <h4 className="font-bold text-slate-900 text-sm mb-1">Address</h4>
-                <p className="text-slate-500 text-sm leading-relaxed">
-                  Khotija Bhavan, Opposite of Land Office<br />
-                  (Lane beside Shahid Computer)<br />
-                  Jaldi, Banhskhali, Chattogram
+                <p className="text-slate-500 text-sm leading-relaxed whitespace-pre-line">
+                  {address}
                 </p>
               </div>
             </div>

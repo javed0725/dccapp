@@ -12,6 +12,8 @@ export type AdmissionReceiptData = {
   admittingTeacher: string;
   whatsappGroupUrl: string | null;
   facebookPageUrl: string | null;
+  contactNumbers?: string[];
+  coachingAddress?: string | null;
 };
 
 export type AdmissionReceiptQrImages = {

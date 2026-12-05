@@ -272,6 +272,18 @@ export async function registerRoutes(
     }
   });
 
+  app.get("/api/admission-receipt-contacts", async (req, res) => {
+    if (!req.isAuthenticated()) return res.sendStatus(401);
+    if (req.user.role !== "admin" && req.user.role !== "teacher") return res.sendStatus(403);
+    try {
+      const phoneNumbers = await storage.getAdmissionReceiptContactNumbers();
+      res.json({ phoneNumbers });
+    } catch (error) {
+      console.error("[GET /api/admission-receipt-contacts]", error);
+      res.status(500).json({ message: "Unable to load receipt contacts." });
+    }
+  });
+
   // Admin-only: update site settings
   app.patch("/api/settings", async (req, res) => {
     if (!requireAdmin(req, res)) return;

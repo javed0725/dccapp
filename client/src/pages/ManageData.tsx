@@ -4,6 +4,7 @@ import { useBatches, useStudents, useCreateBatch, useDeleteBatch, useCreateStude
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Plus, Trash2, Users, Layers, ShieldCheck, Key, UserX, UserCheck, ChevronDown, ChevronRight, Pencil, Phone, UserPlus, Upload, ImageOff, Loader2, CalendarDays, BookOpen, Facebook, MessageCircle, Save } from "lucide-react";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -29,6 +30,7 @@ import {
   isValidHttpsUrl,
   parseAdmissionWhatsappLinks,
 } from "@/lib/admission-links";
+import { DEFAULT_LANDING_ADDRESS, LANDING_ADDRESS_KEY } from "@/lib/landing-settings";
 
 const studentFormSchema = insertStudentSchema.extend({
   batchId: z.coerce.number().min(1, "Select a batch"),
@@ -69,6 +71,7 @@ export default function ManageData() {
   const [showInactive, setShowInactive] = useState(false);
   const [togglingStudentId, setTogglingStudentId] = useState<number | null>(null);
   const [facebookPageUrl, setFacebookPageUrl] = useState("");
+  const [landingAddress, setLandingAddress] = useState(DEFAULT_LANDING_ADDRESS);
   const [whatsappGroupLinks, setWhatsappGroupLinks] = useState<Record<string, string>>({});
   const [editingStudent, setEditingStudent] = useState<{ 
     id: number; 
@@ -84,6 +87,7 @@ export default function ManageData() {
     if (!siteSettings) return;
     setFacebookPageUrl(siteSettings[ADMISSION_FACEBOOK_PAGE_KEY] ?? "");
     setWhatsappGroupLinks(parseAdmissionWhatsappLinks(siteSettings[ADMISSION_WHATSAPP_LINKS_KEY]));
+    setLandingAddress(siteSettings[LANDING_ADDRESS_KEY] ?? DEFAULT_LANDING_ADDRESS);
   }, [siteSettings]);
 
   const saveAdmissionLinksMutation = useMutation({
@@ -92,7 +96,7 @@ export default function ManageData() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/settings"] });
-      toast({ title: "Admission receipt links saved" });
+      toast({ title: "Admission receipt and landing page settings saved" });
     },
     onError: (error: Error) => {
       toast({ variant: "destructive", title: "Unable to save receipt links", description: error.message });
@@ -125,6 +129,7 @@ export default function ManageData() {
     saveAdmissionLinksMutation.mutate({
       [ADMISSION_FACEBOOK_PAGE_KEY]: facebookUrl,
       [ADMISSION_WHATSAPP_LINKS_KEY]: JSON.stringify(whatsappLinks),
+      [LANDING_ADDRESS_KEY]: landingAddress.trim(),
     });
   };
 
@@ -922,6 +927,22 @@ export default function ManageData() {
             </CardHeader>
             <CardContent className="space-y-8">
               <div className="space-y-2">
+                <label htmlFor="landing-page-address" className="text-sm font-medium">
+                  Landing page coaching center address
+                </label>
+                <Textarea
+                  id="landing-page-address"
+                  value={landingAddress}
+                  onChange={(event) => setLandingAddress(event.target.value)}
+                  placeholder="Enter the full coaching center address"
+                  rows={3}
+                  disabled={!siteSettingsLoaded || saveAdmissionLinksMutation.isPending}
+                />
+                <p className="text-xs text-muted-foreground">
+                  This saved address appears on the landing page and at the bottom of every Applicant Copy.
+                </p>
+              </div>
+              <div className="space-y-2">
                 <label htmlFor="admission-facebook-page" className="flex items-center gap-2 text-sm font-medium">
                   <Facebook className="h-4 w-4 text-blue-600" />
                   Official Facebook page
@@ -986,7 +1007,7 @@ export default function ManageData() {
                 disabled={!siteSettingsLoaded || saveAdmissionLinksMutation.isPending}
               >
                 <Save className="h-4 w-4" />
-                {saveAdmissionLinksMutation.isPending ? "Saving links…" : "Save Receipt QR Links"}
+                {saveAdmissionLinksMutation.isPending ? "Saving settings…" : "Save Receipt Settings"}
               </Button>
             </CardContent>
           </Card>

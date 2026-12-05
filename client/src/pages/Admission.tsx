@@ -22,6 +22,7 @@ import { format } from "date-fns";
 import QRCode from "qrcode";
 import { AdmissionReceipt } from "@/components/AdmissionReceipt";
 import { getAdmissionReceiptLinks } from "@/lib/admission-links";
+import { LANDING_ADDRESS_KEY } from "@/lib/landing-settings";
 import { downloadAdmissionReceiptPdf } from "@/lib/admission-receipt-pdf";
 import type { AdmissionReceiptData, AdmissionReceiptQrImages } from "@/lib/admission-receipt";
 
@@ -52,6 +53,10 @@ export default function Admission() {
   const { data: user } = useQuery<User>({ queryKey: ["/api/user"] });
   const { data: siteSettings, isSuccess: siteSettingsLoaded } = useQuery<Record<string, string>>({
     queryKey: ["/api/settings"],
+  });
+  const { data: receiptContacts, isSuccess: receiptContactsLoaded } = useQuery<{ phoneNumbers: string[] }>({
+    queryKey: ["/api/admission-receipt-contacts"],
+    enabled: Boolean(user),
   });
   const { data: admissionTeachers = [] } = useQuery<Array<{ id: number; name: string }>>({
     queryKey: ["/api/payment-teachers"],
@@ -183,15 +188,17 @@ export default function Admission() {
         queryClient.invalidateQueries({ queryKey: ["/api/students"] });
         queryClient.invalidateQueries({ queryKey: ["/api/batches"] });
         let receiptSettings = siteSettings;
-        if (!siteSettingsLoaded) {
-          try {
-            receiptSettings = await queryClient.fetchQuery<Record<string, string>>({
-              queryKey: ["/api/settings"],
-            });
-          } catch {
-            receiptSettings = {};
-          }
-        }
+         let contactData = receiptContacts;
+         const [freshSettings, freshContacts] = await Promise.all([
+           !siteSettingsLoaded
+             ? queryClient.fetchQuery<Record<string, string>>({ queryKey: ["/api/settings"] }).catch(() => ({}))
+             : Promise.resolve(receiptSettings),
+           !receiptContactsLoaded
+             ? queryClient.fetchQuery<{ phoneNumbers: string[] }>({ queryKey: ["/api/admission-receipt-contacts"] }).catch(() => ({ phoneNumbers: [] }))
+             : Promise.resolve(contactData),
+         ]);
+         receiptSettings = freshSettings;
+         contactData = freshContacts;
         const batch = ((batches as any[] | undefined) ?? []).find((item) => item.id === student.batchId);
         const admissionDate = reAdmission ? new Date().toISOString() : student.admissionDate ?? new Date().toISOString();
         const batchId = Number(student.batchId);
@@ -207,6 +214,8 @@ export default function Admission() {
           shift: student.shift || null,
           admissionDate,
           admittingTeacher: selectedAdmittingTeacher.name,
+           contactNumbers: contactData?.phoneNumbers ?? [],
+           coachingAddress: receiptSettings?.[LANDING_ADDRESS_KEY]?.trim() || null,
           ...getAdmissionReceiptLinks(receiptSettings ?? {}, batchId),
         });
         toast({

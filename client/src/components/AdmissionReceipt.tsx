@@ -86,8 +86,17 @@ function ReceiptCopy({
       )}
 
       <footer className="admission-receipt-footer">
-        <span>Dynamic Coaching Center | Student admission receipt</span>
-        <span>Receipt ID {data.id}</span>
+        {copy === "Applicant Copy" ? (
+          <>
+            <span>
+              Contact: {data.contactNumbers?.length ? Array.from(new Set(data.contactNumbers)).join(" · ") : "Contact the coaching center office"}
+            </span>
+            <span>Address: {data.coachingAddress?.trim() || "Please contact the coaching center office"}</span>
+            <span>Dynamic Coaching Center · Receipt ID {data.id}</span>
+          </>
+        ) : (
+          <span>Dynamic Coaching Center | Office record · Receipt ID {data.id}</span>
+        )}
       </footer>
     </section>
   );
@@ -98,9 +107,7 @@ export function AdmissionReceipt({ data, qrImages }: AdmissionReceiptProps) {
     <>
       <article id="admission-receipt-print" aria-label="Admission receipt">
         <ReceiptCopy copy="Office Copy" data={data} qrImages={qrImages} />
-        <div className="admission-receipt-cutline" aria-hidden="true">
-          <span>CUT HERE</span>
-        </div>
+        <div className="admission-receipt-cutline" aria-hidden="true" />
         <ReceiptCopy copy="Applicant Copy" data={data} qrImages={qrImages} />
       </article>
       <style>{`
@@ -117,11 +124,12 @@ export function AdmissionReceipt({ data, qrImages }: AdmissionReceiptProps) {
           body * { visibility: hidden !important; }
           #admission-receipt-print, #admission-receipt-print * { visibility: visible !important; }
           #admission-receipt-print {
-            display: block !important;
+            display: grid !important;
             position: absolute !important;
             inset: 0 auto auto 0 !important;
-            width: 100% !important;
-            height: 196mm !important;
+            width: 138mm !important;
+            height: 200mm !important;
+            grid-template-rows: 1fr 2fr !important;
             overflow: hidden !important;
             color: #172033 !important;
             background: #fff !important;
@@ -133,21 +141,23 @@ export function AdmissionReceipt({ data, qrImages }: AdmissionReceiptProps) {
             position: relative;
             box-sizing: border-box;
             width: 100%;
-            height: 95mm;
+            height: 100%;
             overflow: hidden;
-            padding: 3mm 4mm 2mm;
+            padding: 2mm 3mm 1.5mm;
             border: .45mm solid #243b63;
             border-radius: 1.4mm;
             page-break-inside: avoid;
             break-inside: avoid;
           }
+          .admission-receipt-copy:first-child { grid-row: 1; }
+          .admission-receipt-applicant { grid-row: 2; padding: 3mm 4mm 2mm; }
           .admission-receipt-header {
             display: grid;
             grid-template-columns: 11mm 1fr auto;
             align-items: center;
             gap: 2mm;
-            min-height: 14mm;
-            padding-bottom: 1.5mm;
+            min-height: 11mm;
+            padding-bottom: 1mm;
             border-bottom: 1px solid #243b63;
           }
           .admission-receipt-brand-mark {
@@ -165,14 +175,14 @@ export function AdmissionReceipt({ data, qrImages }: AdmissionReceiptProps) {
           .admission-receipt-brand-copy h1 {
             margin: 0;
             color: #182b4b;
-            font-size: 13pt;
+            font-size: 11pt;
             font-weight: 800;
             line-height: 1.05;
           }
           .admission-receipt-brand-copy p {
             margin: 1mm 0 0;
             color: #64748b;
-            font-size: 6pt;
+            font-size: 5.5pt;
             font-weight: 700;
             letter-spacing: .9px;
           }
@@ -185,16 +195,27 @@ export function AdmissionReceipt({ data, qrImages }: AdmissionReceiptProps) {
             font-size: 7pt;
             white-space: nowrap;
           }
+          .admission-receipt-applicant .admission-receipt-header {
+            min-height: 16mm;
+            padding-bottom: 1.5mm;
+          }
+          .admission-receipt-applicant .admission-receipt-brand-copy h1 { font-size: 14pt; }
+          .admission-receipt-applicant .admission-receipt-brand-copy p { font-size: 6pt; }
           .admission-receipt-details {
             display: grid;
             grid-template-columns: 1fr 1fr;
-            grid-auto-rows: minmax(7.6mm, auto);
-            gap: 1mm 3mm;
-            padding-top: 2mm;
+            grid-auto-rows: minmax(7mm, auto);
+            gap: .7mm 2mm;
+            padding-top: 1.5mm;
+          }
+          .admission-receipt-applicant .admission-receipt-details {
+            grid-auto-rows: minmax(10mm, auto);
+            gap: 1.2mm 3mm;
+            padding-top: 2.5mm;
           }
           .admission-receipt-field {
             min-width: 0;
-            padding: 1mm 1.5mm;
+            padding: .7mm 1.2mm;
             border: .25mm solid #dbe3ec;
             border-radius: 1mm;
             background: #f8fafc !important;
@@ -202,7 +223,7 @@ export function AdmissionReceipt({ data, qrImages }: AdmissionReceiptProps) {
           .admission-receipt-field span {
             display: block;
             color: #64748b;
-            font-size: 5.2pt;
+            font-size: 4.8pt;
             font-weight: 700;
             letter-spacing: .25px;
             line-height: 1.1;
@@ -213,23 +234,25 @@ export function AdmissionReceipt({ data, qrImages }: AdmissionReceiptProps) {
             margin-top: .5mm;
             overflow-wrap: anywhere;
             color: #172033;
-            font-size: 7.2pt;
+            font-size: 6.5pt;
             font-weight: 600;
             line-height: 1.1;
           }
+          .admission-receipt-applicant .admission-receipt-field span { font-size: 5.2pt; }
+          .admission-receipt-applicant .admission-receipt-field strong { font-size: 7.2pt; }
           .admission-receipt-qr-grid {
             display: grid;
             grid-template-columns: 1fr 1fr;
             gap: 3mm;
-            margin-top: 1.5mm;
+            margin-top: 8mm;
           }
           .admission-receipt-qr-card {
             display: grid;
-            grid-template-columns: 18mm 1fr;
+            grid-template-columns: 27mm 1fr;
             align-items: center;
             gap: 2mm;
             min-width: 0;
-            height: 22mm;
+            height: 31mm;
             box-sizing: border-box;
             padding: 1mm 1.5mm;
             border: .3mm solid #dbe3ec;
@@ -238,8 +261,8 @@ export function AdmissionReceipt({ data, qrImages }: AdmissionReceiptProps) {
           }
           .admission-receipt-qr-image {
             display: flex;
-            width: 17mm;
-            height: 17mm;
+            width: 26mm;
+            height: 26mm;
             align-items: center;
             justify-content: center;
             border: .2mm solid #e2e8f0;
@@ -249,8 +272,8 @@ export function AdmissionReceipt({ data, qrImages }: AdmissionReceiptProps) {
           }
           .admission-receipt-qr-image img {
             display: block;
-            width: 16mm;
-            height: 16mm;
+            width: 25mm;
+            height: 25mm;
             object-fit: contain;
           }
           .admission-receipt-qr-copy strong {
@@ -269,37 +292,24 @@ export function AdmissionReceipt({ data, qrImages }: AdmissionReceiptProps) {
           .admission-receipt-footer {
             position: absolute;
             right: 4mm;
-            bottom: 1.5mm;
+            bottom: 2mm;
             left: 4mm;
             display: flex;
-            justify-content: space-between;
-            padding-top: 1mm;
+            flex-direction: column;
+            gap: .7mm;
+            padding-top: 1.5mm;
             border-top: .2mm solid #e2e8f0;
             color: #64748b;
-            font-size: 5.5pt;
+            font-size: 5.2pt;
+            line-height: 1.15;
           }
           .admission-receipt-cutline {
-            position: relative;
-            display: flex;
-            height: 6mm;
-            align-items: center;
-            justify-content: center;
-            color: #64748b;
-            font-size: 5.5pt;
-            font-weight: 700;
-            letter-spacing: .7px;
-          }
-          .admission-receipt-cutline::before {
             position: absolute;
+            z-index: 2;
+            top: 33.333%;
             right: 0;
             left: 0;
             border-top: .3mm dashed #94a3b8;
-            content: "";
-          }
-          .admission-receipt-cutline span {
-            position: relative;
-            padding: 0 3mm;
-            background: #fff;
           }
         }
       `}</style>
