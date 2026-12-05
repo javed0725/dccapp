@@ -132,7 +132,31 @@ export const questionBankItems = pgTable("question_bank_items", {
   ),
 }));
 
+export const questionBankSubjects = pgTable("question_bank_subjects", {
+  id: serial("id").primaryKey(),
+  batchId: integer("batch_id").references(() => batches.id).notNull(),
+  name: text("name").notNull(),
+  sortOrder: integer("sort_order").notNull().default(0),
+  isVisible: boolean("is_visible").notNull().default(true),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => ({
+  batchNameUnique: uniqueIndex("question_bank_subjects_batch_name_unique").on(
+    table.batchId,
+    sql`lower(${table.name})`,
+  ),
+  batchOrderIndex: index("question_bank_subjects_batch_order_idx").on(
+    table.batchId,
+    table.sortOrder,
+  ),
+}));
+
 export const insertQuestionBankItemSchema = createInsertSchema(questionBankItems).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+export const insertQuestionBankSubjectSchema = createInsertSchema(questionBankSubjects).omit({
   id: true,
   createdAt: true,
   updatedAt: true,
@@ -322,6 +346,7 @@ export type Expense = typeof expenses.$inferSelect;
 export type Deposit = typeof deposits.$inferSelect;
 export type Result = typeof results.$inferSelect;
 export type QuestionBankItem = typeof questionBankItems.$inferSelect;
+export type QuestionBankSubject = typeof questionBankSubjects.$inferSelect;
 export type InsertQuestionBankItem = {
   batchId: number;
   subject: string;
@@ -330,6 +355,7 @@ export type InsertQuestionBankItem = {
   content: QuestionBankContent;
   createdByUserId?: number | null;
 };
+export type InsertQuestionBankSubject = typeof questionBankSubjects.$inferInsert;
 export type Attendance = typeof attendance.$inferSelect;
 export type InsertAttendance = typeof attendance.$inferInsert;
 

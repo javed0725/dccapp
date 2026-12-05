@@ -71,6 +71,13 @@
       "when": 1796118092877,
       "tag": "0009_question_bank_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796475247230,
+      "tag": "0010_question_bank_subjects",
+      "breakpoints": true
     }
   ]
 }

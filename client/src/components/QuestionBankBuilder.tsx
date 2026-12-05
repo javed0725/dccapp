@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ArrowDown, ArrowUp, BookOpen, Check, FilePlus2, ImagePlus, Loader2, Pencil, Plus, Printer, Trash2 } from "lucide-react";
+import { ArrowLeft, ArrowDown, ArrowUp, BookOpen, Eye, EyeOff, FilePlus2, ImagePlus, Loader2, Pencil, Plus, Printer, Trash2 } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
 import { useBatches } from "@/hooks/use-finance";
 import { useToast } from "@/hooks/use-toast";
@@ -35,6 +35,13 @@ type QuestionForm = {
   kind: QuestionBankKind;
   chapter: string;
   content: QuestionBankContent;
+};
+type QuestionBankSubject = {
+  id: number;
+  batchId: number;
+  name: string;
+  sortOrder: number;
+  isVisible: boolean;
 };
 
 const PART_LABELS = ["ক", "খ", "গ", "ঘ"] as const;
@@ -520,16 +527,22 @@ export default function QuestionBankBuilder() {
   const { data: user } = useQuery<{ id: number }>({ queryKey: ["/api/user"] });
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const [mode, setMode] = useState<"bank" | "paper" | null>(null);
+  const [selectedBatchId, setSelectedBatchId] = useState<number | null>(null);
+  const [selectedSubject, setSelectedSubject] = useState("");
   const [draft, setDraft] = useState<QuestionDraft>(EMPTY_DRAFT);
-  const [draftReady, setDraftReady] = useState(false);
+  const [draftLoadedKey, setDraftLoadedKey] = useState<string | null>(null);
   const [selectedChapters, setSelectedChapters] = useState<string[]>([]);
   const [kindFilter, setKindFilter] = useState<QuestionBankKind | "all">("all");
-  const [innerTab, setInnerTab] = useState<"bank" | "paper">("bank");
   const [questionDialog, setQuestionDialog] = useState<QuestionForm | null>(null);
+  const [subjectEditor, setSubjectEditor] = useState<{ id: number | null; name: string } | null>(null);
 
   const draftStorageKey = user?.id ? `dcc-question-paper-draft-${user.id}` : null;
   useEffect(() => {
-    if (!draftStorageKey) return;
+    if (mode !== "paper" || !draftStorageKey) {
+      setDraftLoadedKey(null);
+      return;
+    }
     try {
       const saved = localStorage.getItem(draftStorageKey);
       if (saved) {
@@ -539,23 +552,34 @@ export default function QuestionBankBuilder() {
     } catch {
       localStorage.removeItem(draftStorageKey);
     }
-    setDraftReady(true);
-  }, [draftStorageKey]);
+    setDraftLoadedKey(draftStorageKey);
+  }, [draftStorageKey, mode]);
   useEffect(() => {
-    if (draftStorageKey && draftReady) localStorage.setItem(draftStorageKey, JSON.stringify(draft));
-  }, [draftStorageKey, draftReady, draft]);
+    if (mode === "paper" && draftStorageKey && draftLoadedKey === draftStorageKey) {
+      localStorage.setItem(draftStorageKey, JSON.stringify(draft));
+    }
+  }, [draft, draftLoadedKey, draftStorageKey, mode]);
 
-  const subjectsQuery = useQuery<string[]>({
-    queryKey: ["/api/question-bank/subjects", draft.batchId],
-    enabled: !!draft.batchId,
-    queryFn: () => fetchJson(`/api/question-bank/subjects?batchId=${draft.batchId}`),
+  const subjectsQuery = useQuery<QuestionBankSubject[]>({
+    queryKey: ["/api/question-bank/subjects", selectedBatchId],
+    enabled: selectedBatchId !== null,
+    queryFn: () => fetchJson(`/api/question-bank/subjects?batchId=${selectedBatchId}`),
   });
   const questionQuery = useQuery<QuestionBankRecord[]>({
-    queryKey: ["/api/question-bank", draft.batchId, draft.subject],
-    enabled: !!draft.batchId && !!draft.subject,
-    queryFn: () => fetchJson(`/api/question-bank?batchId=${draft.batchId}&subject=${encodeURIComponent(draft.subject)}`),
+    queryKey: ["/api/question-bank", selectedBatchId, selectedSubject],
+    enabled: selectedBatchId !== null && !!selectedSubject,
+    queryFn: () => fetchJson(`/api/question-bank?batchId=${selectedBatchId}&subject=${encodeURIComponent(selectedSubject)}`),
   });
   const allQuestions = questionQuery.data ?? [];
+  useEffect(() => {
+    if (mode !== "paper" || !selectedSubject || questionQuery.isLoading || !questionQuery.data) return;
+    setDraft((current) => {
+      if (current.batchId !== selectedBatchId || current.subject !== selectedSubject) return current;
+      const validIds = new Set(questionQuery.data?.map((question) => question.id) ?? []);
+      const questionIds = current.questionIds.filter((id) => validIds.has(id));
+      return questionIds.length === current.questionIds.length ? current : { ...current, questionIds };
+    });
+  }, [mode, questionQuery.data, questionQuery.isLoading, selectedBatchId, selectedSubject]);
   const chapters = useMemo(() => Array.from(new Set(allQuestions.map((question) => question.chapter))).sort((a, b) => a.localeCompare(b)), [allQuestions]);
   const visibleQuestions = useMemo(() => allQuestions.filter((question) =>
     (selectedChapters.length === 0 || selectedChapters.includes(question.chapter))
@@ -565,12 +589,14 @@ export default function QuestionBankBuilder() {
     .map((id) => allQuestions.find((question) => question.id === id))
     .filter((question): question is QuestionBankRecord => !!question), [allQuestions, draft.questionIds]);
   const paperMarks = getSelectedPaperMarks(paperQuestions);
-  const selectedBatch = batches?.find((batch: Batch) => batch.id === draft.batchId);
+  const selectedBatch = batches?.find((batch: Batch) => batch.id === selectedBatchId);
 
   const saveMutation = useMutation({
     mutationFn: async (form: QuestionForm) => {
-      if (!draft.batchId) throw new Error("Select a class before saving.");
-      const data = prepareQuestionBankPayload(form, draft.batchId, draft.subject);
+      if (mode !== "bank" || selectedBatchId === null || !selectedSubject) {
+        throw new Error("Choose a class and subject before saving.");
+      }
+      const data = prepareQuestionBankPayload(form, selectedBatchId, selectedSubject);
       const response = form.id
         ? await apiRequest("PATCH", `/api/question-bank/${form.id}`, data)
         : await apiRequest("POST", "/api/question-bank", data);
@@ -585,26 +611,73 @@ export default function QuestionBankBuilder() {
     onError: (error: Error) => toast({ variant: "destructive", title: "Could not save question", description: error.message }),
   });
 
+  const subjectMutation = useMutation({
+    mutationFn: async (action:
+      | { type: "create"; name: string }
+      | { type: "update"; id: number; values: { name?: string; isVisible?: boolean } }
+      | { type: "delete"; id: number }
+      | { type: "reorder"; orderedIds: number[] }
+    ) => {
+      if (selectedBatchId === null) throw new Error("Choose a class first.");
+      if (action.type === "create") {
+        return apiRequest("POST", "/api/question-bank/subjects", { batchId: selectedBatchId, name: action.name });
+      }
+      if (action.type === "update") {
+        return apiRequest("PATCH", `/api/question-bank/subjects/${action.id}`, action.values);
+      }
+      if (action.type === "delete") {
+        return apiRequest("DELETE", `/api/question-bank/subjects/${action.id}`);
+      }
+      return apiRequest("POST", "/api/question-bank/subjects/reorder", {
+        batchId: selectedBatchId,
+        orderedIds: action.orderedIds,
+      });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/question-bank/subjects"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/question-bank"] });
+      setSubjectEditor(null);
+      toast({ title: "Class subjects updated." });
+    },
+    onError: (error: Error) => toast({ variant: "destructive", title: "Could not update subjects", description: error.message }),
+  });
+
   const deleteMutation = useMutation({
     mutationFn: async (id: number) => {
       await apiRequest("DELETE", `/api/question-bank/${id}`);
       return id;
     },
-    onSuccess: (id) => {
+    onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/question-bank"] });
-      setDraft((current) => ({ ...current, questionIds: current.questionIds.filter((questionId) => questionId !== id) }));
       toast({ title: "Question deleted." });
     },
     onError: (error: Error) => toast({ variant: "destructive", title: "Could not delete question", description: error.message }),
   });
 
   const changeBatch = (batchId: number | null) => {
-    setDraft((current) => ({ ...current, batchId, subject: "", questionIds: [] }));
+    setSelectedBatchId(batchId);
+    setSelectedSubject("");
     setSelectedChapters([]);
+    setKindFilter("all");
   };
   const changeSubject = (subject: string) => {
-    setDraft((current) => ({ ...current, subject, questionIds: [] }));
+    setSelectedSubject(subject);
     setSelectedChapters([]);
+    setKindFilter("all");
+    if (mode === "paper" && selectedBatchId !== null) {
+      setDraft((current) => current.batchId === selectedBatchId && current.subject === subject
+        ? current
+        : { ...current, batchId: selectedBatchId, subject, questionIds: [] });
+    }
+  };
+  const openMode = (nextMode: "bank" | "paper" | null) => {
+    setMode(nextMode);
+    setSelectedBatchId(null);
+    setSelectedSubject("");
+    setSelectedChapters([]);
+    setKindFilter("all");
+    setQuestionDialog(null);
+    setSubjectEditor(null);
   };
   const toggleQuestion = (id: number) => setDraft((current) => ({
     ...current,
@@ -627,6 +700,25 @@ export default function QuestionBankBuilder() {
     if (selectedChapters.length === 1) form.chapter = selectedChapters[0];
     setQuestionDialog(form);
   };
+  const moveSubject = (index: number, direction: -1 | 1) => {
+    const current = subjectsQuery.data ?? [];
+    const target = index + direction;
+    if (target < 0 || target >= current.length) return;
+    const next = [...current];
+    [next[index], next[target]] = [next[target], next[index]];
+    subjectMutation.mutate({ type: "reorder", orderedIds: next.map((subject) => subject.id) });
+  };
+  const submitSubject = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!subjectEditor) return;
+    const name = subjectEditor.name.trim();
+    if (!name) return;
+    if (subjectEditor.id === null) {
+      subjectMutation.mutate({ type: "create", name });
+    } else {
+      subjectMutation.mutate({ type: "update", id: subjectEditor.id, values: { name } });
+    }
+  };
   const printPaper = () => {
     if (!paperQuestions.length) {
       toast({ variant: "destructive", title: "Add questions to your paper first." });
@@ -637,54 +729,149 @@ export default function QuestionBankBuilder() {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-xl font-bold">Question Bank & Paper Builder</h2>
-          <p className="text-sm text-muted-foreground">Organize CQ, SQ, and MCQ questions by class, subject, and chapter.</p>
-        </div>
-        <div className="flex gap-2">
-          <Button variant={innerTab === "bank" ? "default" : "outline"} onClick={() => setInnerTab("bank")}><BookOpen className="mr-2 h-4 w-4" />Question Bank</Button>
-          <Button variant={innerTab === "paper" ? "default" : "outline"} onClick={() => setInnerTab("paper")}><FilePlus2 className="mr-2 h-4 w-4" />Paper Builder</Button>
-        </div>
-      </div>
+      {mode === null ? (
+        <section className="mx-auto w-full max-w-3xl space-y-4" aria-label="Question tools">
+          <div>
+            <h2 className="text-xl font-bold">Question Bank &amp; Paper Builder</h2>
+            <p className="mt-1 text-sm text-muted-foreground">Choose one tool to continue.</p>
+          </div>
+          <div className="grid grid-cols-2 gap-3 sm:gap-4">
+            <button
+              type="button"
+              onClick={() => openMode("bank")}
+              className="group flex aspect-square flex-col items-start justify-between rounded-2xl border bg-card p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-primary/60 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <span className="rounded-xl border border-blue-500/20 bg-blue-500/10 p-3 text-blue-500">
+                <BookOpen className="h-6 w-6" />
+              </span>
+              <span>
+                <span className="block text-base font-bold">Question Bank</span>
+                <span className="mt-1 block text-xs leading-relaxed text-muted-foreground">Browse and manage class questions.</span>
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openMode("paper")}
+              className="group flex aspect-square flex-col items-start justify-between rounded-2xl border bg-card p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-primary/60 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <span className="rounded-xl border border-violet-500/20 bg-violet-500/10 p-3 text-violet-500">
+                <FilePlus2 className="h-6 w-6" />
+              </span>
+              <span>
+                <span className="block text-base font-bold">Paper Builder</span>
+                <span className="mt-1 block text-xs leading-relaxed text-muted-foreground">Select class questions and prepare a paper.</span>
+              </span>
+            </button>
+          </div>
+        </section>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <Button variant="outline" size="sm" onClick={() => openMode(null)}>
+              <ArrowLeft className="mr-2 h-4 w-4" />All Options
+            </Button>
+            <h2 className="text-lg font-bold">{mode === "bank" ? "Question Bank" : "Paper Builder"}</h2>
+          </div>
 
-      {draft.batchId === null ? (
-        <section className="space-y-3">
-          <h3 className="font-semibold">1. Choose a class</h3>
+      {selectedBatchId === null ? (
+        <section className="space-y-3" aria-label="Choose a class">
+          <h3 className="font-semibold">Choose a class</h3>
           {loadingBatches ? (
             <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading classes…</div>
-          ) : (
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              {(batches ?? []).map((batch) => (
-                <button key={batch.id} type="button" onClick={() => changeBatch(batch.id)} className="rounded-xl border bg-card p-5 text-left transition hover:border-primary hover:shadow-sm">
+          ) : batches?.length ? (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+              {batches.map((batch) => (
+                <button key={batch.id} type="button" onClick={() => changeBatch(batch.id)} className="flex aspect-square flex-col justify-between rounded-xl border bg-card p-4 text-left transition hover:border-primary hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                   <span className="text-xs uppercase tracking-wide text-muted-foreground">Class</span>
-                  <span className="mt-1 block text-lg font-bold">{batch.name}</span>
+                  <span className="text-lg font-bold">{batch.name}</span>
                 </button>
               ))}
             </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">No classes are available.</p>
           )}
         </section>
-      ) : !draft.subject ? (
-        <section className="space-y-4">
-          <Button variant="ghost" size="sm" onClick={() => changeBatch(null)}><ArrowLeft className="mr-2 h-4 w-4" />All classes</Button>
-          <h3 className="font-semibold">2. Choose a subject · {selectedBatch?.name}</h3>
-          {subjectsQuery.isLoading ? <p className="text-sm text-muted-foreground">Loading subjects…</p> : (
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              {(subjectsQuery.data ?? []).map((subject) => (
-                <button key={subject} type="button" onClick={() => changeSubject(subject)} className="rounded-xl border bg-card p-5 text-left transition hover:border-primary hover:shadow-sm">
-                  <span className="text-xs uppercase tracking-wide text-muted-foreground">Subject</span>
-                  <span className="mt-1 block font-bold">{subject}</span>
-                </button>
-              ))}
-              {!subjectsQuery.data?.length && (
-                <Card className="sm:col-span-2">
-                  <CardContent className="space-y-3 pt-6">
-                    <p className="text-sm text-muted-foreground">No saved subject is listed for this class yet. Enter a subject to start its question bank.</p>
-                    <SubjectStarter onStart={changeSubject} />
-                  </CardContent>
-                </Card>
-              )}
+      ) : !selectedSubject ? (
+        <section className="space-y-4" aria-label={`Subjects for ${selectedBatch?.name ?? "class"}`}>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-1">
+              <Button variant="ghost" size="sm" onClick={() => changeBatch(null)}><ArrowLeft className="mr-2 h-4 w-4" />Classes</Button>
+              <h3 className="ml-2 font-semibold">Subjects · {selectedBatch?.name}</h3>
             </div>
+            <Button onClick={() => setSubjectEditor({ id: null, name: "" })}>
+              <Plus className="mr-2 h-4 w-4" />Add subject
+            </Button>
+          </div>
+          {subjectsQuery.isLoading ? (
+            <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading class subjects…</div>
+          ) : subjectsQuery.isError ? (
+            <div className="rounded-xl border border-destructive/30 p-4 text-sm text-destructive">
+              Could not load subjects for this class.
+              <Button className="ml-2" size="sm" variant="outline" onClick={() => subjectsQuery.refetch()}>Retry</Button>
+            </div>
+          ) : (
+            <>
+              {(subjectsQuery.data ?? []).filter((subject) => subject.isVisible).length ? (
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+                  {(subjectsQuery.data ?? []).map((subject, index) => subject.isVisible ? (
+                    <div key={subject.id} className="flex min-h-40 flex-col justify-between rounded-xl border bg-card p-3">
+                      <button type="button" onClick={() => changeSubject(subject.name)} className="flex min-h-20 flex-1 flex-col items-start text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                        <span className="text-xs uppercase tracking-wide text-muted-foreground">Subject</span>
+                        <span className="mt-1 font-bold">{subject.name}</span>
+                      </button>
+                      <div className="flex flex-wrap items-center justify-between gap-1 border-t pt-2">
+                        <div className="flex">
+                          <Button size="icon" variant="ghost" aria-label={`Move ${subject.name} up`} disabled={index === 0 || subjectMutation.isPending} onClick={() => moveSubject(index, -1)}><ArrowUp className="h-4 w-4" /></Button>
+                          <Button size="icon" variant="ghost" aria-label={`Move ${subject.name} down`} disabled={index === (subjectsQuery.data?.length ?? 0) - 1 || subjectMutation.isPending} onClick={() => moveSubject(index, 1)}><ArrowDown className="h-4 w-4" /></Button>
+                        </div>
+                        <div className="flex">
+                          <Button size="icon" variant="ghost" aria-label={`Rename ${subject.name}`} disabled={subjectMutation.isPending} onClick={() => setSubjectEditor({ id: subject.id, name: subject.name })}><Pencil className="h-4 w-4" /></Button>
+                          <Button size="icon" variant="ghost" aria-label={`Hide ${subject.name}`} disabled={subjectMutation.isPending} onClick={() => subjectMutation.mutate({ type: "update", id: subject.id, values: { isVisible: false } })}><Eye className="h-4 w-4" /></Button>
+                          <Button size="icon" variant="ghost" aria-label={`Remove ${subject.name}`} disabled={subjectMutation.isPending} onClick={() => {
+                            if (window.confirm(`Remove ${subject.name} from this class?`)) subjectMutation.mutate({ type: "delete", id: subject.id });
+                          }}><Trash2 className="h-4 w-4 text-destructive" /></Button>
+                        </div>
+                      </div>
+                    </div>
+                  ) : null)}
+                </div>
+              ) : (
+                <div className="rounded-xl border border-dashed p-6 text-center">
+                  <p className="font-medium">No visible subjects for this class yet.</p>
+                  <p className="mt-1 text-sm text-muted-foreground">Add a class-specific subject to begin.</p>
+                </div>
+              )}
+              {(subjectsQuery.data ?? []).some((subject) => !subject.isVisible) && (
+                <details className="rounded-xl border p-3">
+                  <summary className="cursor-pointer text-sm font-semibold text-muted-foreground">
+                    Hidden subjects ({subjectsQuery.data?.filter((subject) => !subject.isVisible).length})
+                  </summary>
+                  <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+                    {(subjectsQuery.data ?? []).map((subject, index) => !subject.isVisible ? (
+                      <div key={subject.id} className="flex min-h-36 flex-col justify-between rounded-xl border bg-muted/30 p-3">
+                        <div>
+                          <Badge variant="outline">Hidden</Badge>
+                          <p className="mt-2 font-semibold">{subject.name}</p>
+                        </div>
+                        <div className="flex items-center justify-between border-t pt-2">
+                          <div className="flex">
+                            <Button size="icon" variant="ghost" aria-label={`Move ${subject.name} up`} disabled={index === 0 || subjectMutation.isPending} onClick={() => moveSubject(index, -1)}><ArrowUp className="h-4 w-4" /></Button>
+                            <Button size="icon" variant="ghost" aria-label={`Move ${subject.name} down`} disabled={index === (subjectsQuery.data?.length ?? 0) - 1 || subjectMutation.isPending} onClick={() => moveSubject(index, 1)}><ArrowDown className="h-4 w-4" /></Button>
+                          </div>
+                          <div className="flex">
+                            <Button size="icon" variant="ghost" aria-label={`Rename ${subject.name}`} disabled={subjectMutation.isPending} onClick={() => setSubjectEditor({ id: subject.id, name: subject.name })}><Pencil className="h-4 w-4" /></Button>
+                            <Button size="icon" variant="ghost" aria-label={`Show ${subject.name}`} disabled={subjectMutation.isPending} onClick={() => subjectMutation.mutate({ type: "update", id: subject.id, values: { isVisible: true } })}><EyeOff className="h-4 w-4" /></Button>
+                            <Button size="icon" variant="ghost" aria-label={`Remove ${subject.name}`} disabled={subjectMutation.isPending} onClick={() => {
+                              if (window.confirm(`Remove ${subject.name} from this class?`)) subjectMutation.mutate({ type: "delete", id: subject.id });
+                            }}><Trash2 className="h-4 w-4 text-destructive" /></Button>
+                          </div>
+                        </div>
+                      </div>
+                    ) : null)}
+                  </div>
+                </details>
+              )}
+            </>
           )}
         </section>
       ) : (
@@ -692,9 +879,9 @@ export default function QuestionBankBuilder() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <Button variant="ghost" size="sm" onClick={() => changeSubject("")}><ArrowLeft className="mr-2 h-4 w-4" />Subjects</Button>
-              <div className="ml-2 mt-1 text-sm text-muted-foreground">{selectedBatch?.name} <span className="mx-1">/</span> <strong className="text-foreground">{draft.subject}</strong></div>
+              <div className="ml-2 mt-1 text-sm text-muted-foreground">{selectedBatch?.name} <span className="mx-1">/</span> <strong className="text-foreground">{selectedSubject}</strong></div>
             </div>
-            <Button onClick={beginAddQuestion}><Plus className="mr-2 h-4 w-4" />Add question</Button>
+            {mode === "bank" && <Button onClick={beginAddQuestion}><Plus className="mr-2 h-4 w-4" />Add question</Button>}
           </div>
 
           <div className="flex flex-wrap items-center gap-2 rounded-lg border p-3">
@@ -718,7 +905,7 @@ export default function QuestionBankBuilder() {
             ))}
           </div>
 
-          {innerTab === "bank" ? (
+          {mode === "bank" ? (
             questionQuery.isLoading ? <p className="text-sm text-muted-foreground">Loading question bank…</p> : visibleQuestions.length ? (
               <div className="grid gap-3">
                 {visibleQuestions.map((question) => (
@@ -749,10 +936,6 @@ export default function QuestionBankBuilder() {
                         </div>
                       </div>
                       <div className="flex shrink-0 gap-1">
-                        <Button variant="outline" size="sm" onClick={() => toggleQuestion(question.id)}>
-                          {draft.questionIds.includes(question.id) ? <Check className="mr-1 h-4 w-4" /> : <Plus className="mr-1 h-4 w-4" />}
-                          {draft.questionIds.includes(question.id) ? "Added" : "Add to paper"}
-                        </Button>
                         <Button variant="ghost" size="icon" aria-label="Edit question" onClick={() => setQuestionDialog(formFromQuestion(question))}><Pencil className="h-4 w-4" /></Button>
                         <Button variant="ghost" size="icon" aria-label="Delete question" disabled={deleteMutation.isPending} onClick={() => {
                           if (window.confirm("Delete this question from the bank?")) deleteMutation.mutate(question.id);
@@ -826,38 +1009,57 @@ export default function QuestionBankBuilder() {
         </div>
       )}
 
-      {questionDialog && draft.batchId && draft.subject && (
+      <Dialog open={subjectEditor !== null} onOpenChange={(open) => { if (!open) setSubjectEditor(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{subjectEditor?.id === null ? "Add class subject" : "Edit class subject"}</DialogTitle>
+          </DialogHeader>
+          <form className="space-y-4" onSubmit={submitSubject}>
+            <div className="space-y-2">
+              <Label htmlFor="question-bank-subject-name">Subject name</Label>
+              <Input
+                id="question-bank-subject-name"
+                autoFocus
+                maxLength={120}
+                value={subjectEditor?.name ?? ""}
+                onChange={(event) => setSubjectEditor((current) => current ? { ...current, name: event.target.value } : current)}
+                placeholder="e.g. Physics"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" onClick={() => setSubjectEditor(null)}>Cancel</Button>
+              <Button type="submit" disabled={subjectMutation.isPending || !subjectEditor?.name.trim()}>
+                {subjectMutation.isPending ? "Saving…" : subjectEditor?.id === null ? "Add subject" : "Save changes"}
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+        </>
+      )}
+
+      {questionDialog && mode === "bank" && selectedBatchId !== null && selectedSubject && (
         <QuestionEditor
           form={questionDialog}
-          batchId={draft.batchId}
-          subject={draft.subject}
+          batchId={selectedBatchId}
+          subject={selectedSubject}
           saving={saveMutation.isPending}
           onChange={setQuestionDialog}
           onClose={() => setQuestionDialog(null)}
           onSave={() => saveMutation.mutate(questionDialog)}
         />
       )}
-      {draft.batchId && draft.subject && (
+      {mode === "paper" && selectedBatchId !== null && selectedSubject && (
         <QuestionPaperPrint
           title={draft.title}
           className={selectedBatch?.name ?? ""}
-          subject={draft.subject}
+          subject={selectedSubject}
           duration={draft.duration}
           targetMarks={draft.targetMarks}
           questions={paperQuestions}
           includeAnswerKey={draft.includeAnswerKey}
         />
       )}
-    </div>
-  );
-}
-
-function SubjectStarter({ onStart }: { onStart: (subject: string) => void }) {
-  const [subject, setSubject] = useState("");
-  return (
-    <div className="flex gap-2">
-      <Input value={subject} onChange={(event) => setSubject(event.target.value)} placeholder="Subject name" />
-      <Button disabled={!subject.trim()} onClick={() => onStart(subject.trim())}>Open</Button>
     </div>
   );
 }

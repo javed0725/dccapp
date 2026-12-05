@@ -1204,28 +1204,110 @@ export async function registerRoutes(
     }
   });
 
+  const questionBankSubjectCreateSchema = z.object({
+    batchId: z.number().int().positive(),
+    name: z.string().trim().min(1).max(120),
+  });
+  const questionBankSubjectUpdateSchema = z.object({
+    name: z.string().trim().min(1).max(120).optional(),
+    isVisible: z.boolean().optional(),
+  }).refine((subject) => subject.name !== undefined || subject.isVisible !== undefined, {
+    message: "Change a subject name or visibility.",
+  });
+  const questionBankSubjectReorderSchema = z.object({
+    batchId: z.number().int().positive(),
+    orderedIds: z.array(z.number().int().positive()).min(1),
+  }).refine(({ orderedIds }) => new Set(orderedIds).size === orderedIds.length, {
+    message: "A subject can only appear once in the order.",
+  });
+
   app.get("/api/question-bank/subjects", async (req, res) => {
     if (!requireEducator(req, res)) return;
     const batchId = Number(req.query.batchId);
     if (!Number.isInteger(batchId) || batchId < 1) return res.status(400).json({ message: "Select a valid class." });
     try {
-      const [masterSubjects, results, questions] = await Promise.all([
-        storage.getSubjectMasterList(),
-        storage.getResults(),
-        storage.getQuestionBankItems({ batchId }),
-      ]);
-      const subjectNames = new Set<string>();
-      for (const entry of masterSubjects) {
-        if (entry.batchId === null || entry.batchId === batchId) subjectNames.add(entry.name.trim());
+      if (!(await storage.getBatches()).some((batch) => batch.id === batchId)) {
+        return res.status(404).json({ message: "Class not found." });
       }
-      for (const result of results) {
-        if (result.batchId === batchId && result.subject?.trim()) subjectNames.add(result.subject.trim());
-      }
-      for (const question of questions) subjectNames.add(question.subject.trim());
-      res.json(Array.from(subjectNames).sort((a, b) => a.localeCompare(b)));
+      res.json(await storage.getQuestionBankSubjects(batchId));
     } catch (error) {
       console.error("[GET /api/question-bank/subjects]", error);
       res.status(500).json({ message: "Failed to load subjects for this class." });
+    }
+  });
+
+  app.post("/api/question-bank/subjects", async (req, res) => {
+    if (!requireEducator(req, res)) return;
+    const parsed = questionBankSubjectCreateSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: parsed.error.issues[0]?.message || "Invalid subject." });
+    if (!(await storage.getBatches()).some((batch) => batch.id === parsed.data.batchId)) {
+      return res.status(400).json({ message: "Select a valid class." });
+    }
+    try {
+      const existing = await storage.getQuestionBankSubjects(parsed.data.batchId);
+      const subject = await storage.createQuestionBankSubject({
+        ...parsed.data,
+        sortOrder: existing.reduce((max, entry) => Math.max(max, entry.sortOrder), -1) + 1,
+        isVisible: true,
+      });
+      res.status(201).json(subject);
+    } catch (error) {
+      if ((error as { code?: string })?.code === "23505") {
+        return res.status(409).json({ message: "This subject already exists for the selected class." });
+      }
+      console.error("[POST /api/question-bank/subjects]", error);
+      res.status(500).json({ message: "Failed to add the subject." });
+    }
+  });
+
+  app.post("/api/question-bank/subjects/reorder", async (req, res) => {
+    if (!requireEducator(req, res)) return;
+    const parsed = questionBankSubjectReorderSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: parsed.error.issues[0]?.message || "Invalid subject order." });
+    try {
+      const updated = await storage.reorderQuestionBankSubjects(parsed.data.batchId, parsed.data.orderedIds);
+      if (!updated) return res.status(400).json({ message: "Refresh the subject list before reordering." });
+      res.sendStatus(204);
+    } catch (error) {
+      console.error("[POST /api/question-bank/subjects/reorder]", error);
+      res.status(500).json({ message: "Failed to reorder subjects." });
+    }
+  });
+
+  app.patch("/api/question-bank/subjects/:id", async (req, res) => {
+    if (!requireEducator(req, res)) return;
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id < 1) return res.status(400).json({ message: "Invalid subject id." });
+    const parsed = questionBankSubjectUpdateSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: parsed.error.issues[0]?.message || "Invalid subject." });
+    try {
+      const subject = await storage.updateQuestionBankSubject(id, parsed.data);
+      if (!subject) return res.status(404).json({ message: "Subject not found." });
+      res.json(subject);
+    } catch (error) {
+      if ((error as { code?: string })?.code === "23505") {
+        return res.status(409).json({ message: "This subject already exists for the selected class." });
+      }
+      console.error("[PATCH /api/question-bank/subjects/:id]", error);
+      res.status(500).json({ message: "Failed to update the subject." });
+    }
+  });
+
+  app.delete("/api/question-bank/subjects/:id", async (req, res) => {
+    if (!requireEducator(req, res)) return;
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id < 1) return res.status(400).json({ message: "Invalid subject id." });
+    try {
+      const subject = await storage.getQuestionBankSubject(id);
+      if (!subject) return res.status(404).json({ message: "Subject not found." });
+      if (await storage.countQuestionBankItemsForSubject(subject.batchId, subject.name)) {
+        return res.status(409).json({ message: "This subject has saved questions. Hide it instead to preserve them." });
+      }
+      await storage.deleteQuestionBankSubject(id);
+      res.sendStatus(204);
+    } catch (error) {
+      console.error("[DELETE /api/question-bank/subjects/:id]", error);
+      res.status(500).json({ message: "Failed to remove the subject." });
     }
   });
 
@@ -1252,6 +1334,10 @@ export async function registerRoutes(
       return res.status(400).json({ message: "Select a valid class." });
     }
     try {
+      const subjects = await storage.getQuestionBankSubjects(parsed.data.batchId);
+      if (!subjects.some((subject) => subject.name === parsed.data.subject && subject.isVisible)) {
+        return res.status(400).json({ message: "Choose a visible subject configured for this class." });
+      }
       const item = await storage.createQuestionBankItem({
         ...parsed.data,
         createdByUserId: (req.user as any).id,
@@ -1273,6 +1359,10 @@ export async function registerRoutes(
       return res.status(400).json({ message: "Select a valid class." });
     }
     try {
+      const subjects = await storage.getQuestionBankSubjects(parsed.data.batchId);
+      if (!subjects.some((subject) => subject.name === parsed.data.subject && subject.isVisible)) {
+        return res.status(400).json({ message: "Choose a visible subject configured for this class." });
+      }
       const item = await storage.updateQuestionBankItem(id, parsed.data);
       if (!item) return res.status(404).json({ message: "Question not found." });
       res.json(item);

@@ -1,6 +1,6 @@
 import { db } from "./db.js";
 import { 
-  incomes, expenses, deposits, batches, admissionOptions, subjectMasterList, students, users, results, questionBankItems, modelTestDrafts, notifications, siteSettings,
+  incomes, expenses, deposits, batches, admissionOptions, subjectMasterList, students, users, results, questionBankItems, questionBankSubjects, modelTestDrafts, notifications, siteSettings,
   collectionTracking, collectionClearEvents, attendance, zktecoLogs, classRoutines,
   type Income, type InsertIncome, 
   type Expense, type InsertExpense,
@@ -12,6 +12,7 @@ import {
   type User, type InsertUser,
   type Result, type InsertResult,
   type QuestionBankItem, type InsertQuestionBankItem,
+  type QuestionBankSubject, type InsertQuestionBankSubject,
   type ModelTestDraft,
   type ModelTestSubject,
   type Notification,
@@ -84,6 +85,13 @@ export interface IStorage {
   deleteResultsByExam(batchId: number, examName: string, subject?: string): Promise<number>;
 
   // Question Bank
+  getQuestionBankSubjects(batchId: number): Promise<QuestionBankSubject[]>;
+  getQuestionBankSubject(id: number): Promise<QuestionBankSubject | undefined>;
+  createQuestionBankSubject(data: Pick<InsertQuestionBankSubject, "batchId" | "name" | "sortOrder" | "isVisible">): Promise<QuestionBankSubject>;
+  updateQuestionBankSubject(id: number, data: Partial<Pick<InsertQuestionBankSubject, "name" | "isVisible">>): Promise<QuestionBankSubject | undefined>;
+  deleteQuestionBankSubject(id: number): Promise<void>;
+  countQuestionBankItemsForSubject(batchId: number, subject: string): Promise<number>;
+  reorderQuestionBankSubjects(batchId: number, orderedIds: number[]): Promise<boolean>;
   getQuestionBankItems(filter?: { batchId?: number; subject?: string }): Promise<QuestionBankItem[]>;
   createQuestionBankItem(data: InsertQuestionBankItem): Promise<QuestionBankItem>;
   updateQuestionBankItem(id: number, data: Omit<InsertQuestionBankItem, "createdByUserId">): Promise<QuestionBankItem | undefined>;
@@ -485,6 +493,88 @@ export class DatabaseStorage implements IStorage {
     return db.select().from(questionBankItems)
       .where(conditions.length ? and(...conditions) : undefined)
       .orderBy(asc(questionBankItems.chapter), desc(questionBankItems.createdAt));
+  }
+
+  async getQuestionBankSubjects(batchId: number): Promise<QuestionBankSubject[]> {
+    return db.select().from(questionBankSubjects)
+      .where(eq(questionBankSubjects.batchId, batchId))
+      .orderBy(asc(questionBankSubjects.sortOrder), asc(questionBankSubjects.name));
+  }
+
+  async getQuestionBankSubject(id: number): Promise<QuestionBankSubject | undefined> {
+    const [subject] = await db.select().from(questionBankSubjects)
+      .where(eq(questionBankSubjects.id, id));
+    return subject;
+  }
+
+  async createQuestionBankSubject(
+    data: Pick<InsertQuestionBankSubject, "batchId" | "name" | "sortOrder" | "isVisible">,
+  ): Promise<QuestionBankSubject> {
+    const [subject] = await db.insert(questionBankSubjects).values(data).returning();
+    return subject;
+  }
+
+  async updateQuestionBankSubject(
+    id: number,
+    data: Partial<Pick<InsertQuestionBankSubject, "name" | "isVisible">>,
+  ): Promise<QuestionBankSubject | undefined> {
+    return db.transaction(async (transaction) => {
+      const [current] = await transaction.select().from(questionBankSubjects)
+        .where(eq(questionBankSubjects.id, id));
+      if (!current) return undefined;
+
+      const [subject] = await transaction.update(questionBankSubjects)
+        .set({ ...data, updatedAt: new Date() })
+        .where(eq(questionBankSubjects.id, id))
+        .returning();
+
+      if (data.name && data.name !== current.name) {
+        await transaction.update(questionBankItems)
+          .set({ subject: data.name, updatedAt: new Date() })
+          .where(and(
+            eq(questionBankItems.batchId, current.batchId),
+            sql`lower(trim(${questionBankItems.subject})) = lower(trim(${current.name}))`,
+          ));
+      }
+      return subject;
+    });
+  }
+
+  async deleteQuestionBankSubject(id: number): Promise<void> {
+    await db.delete(questionBankSubjects).where(eq(questionBankSubjects.id, id));
+  }
+
+  async countQuestionBankItemsForSubject(batchId: number, subject: string): Promise<number> {
+    const [result] = await db.select({
+      count: sql<number>`count(*)::int`,
+    }).from(questionBankItems).where(and(
+      eq(questionBankItems.batchId, batchId),
+      sql`lower(trim(${questionBankItems.subject})) = lower(trim(${subject}))`,
+    ));
+    return result?.count ?? 0;
+  }
+
+  async reorderQuestionBankSubjects(batchId: number, orderedIds: number[]): Promise<boolean> {
+    return db.transaction(async (transaction) => {
+      const current = await transaction.select({ id: questionBankSubjects.id })
+        .from(questionBankSubjects)
+        .where(eq(questionBankSubjects.batchId, batchId));
+      const currentIds = new Set(current.map((subject) => subject.id));
+      if (current.length !== orderedIds.length || orderedIds.some((id) => !currentIds.has(id))) {
+        return false;
+      }
+
+      for (let sortOrder = 0; sortOrder < orderedIds.length; sortOrder++) {
+        const id = orderedIds[sortOrder];
+        await transaction.update(questionBankSubjects)
+          .set({ sortOrder, updatedAt: new Date() })
+          .where(and(
+            eq(questionBankSubjects.id, id),
+            eq(questionBankSubjects.batchId, batchId),
+          ));
+      }
+      return true;
+    });
   }
 
   async createQuestionBankItem(data: InsertQuestionBankItem): Promise<QuestionBankItem> {
