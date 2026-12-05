@@ -12,7 +12,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useMutation, useQueryClient, useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { type User } from "@/lib/schemas";
-import { TrendingUp, Plus, Trash2, BookOpen, ClipboardList, Eye, MessageCircle, Pencil, CheckCircle2, Clock, Send, ChevronRight, RefreshCw, ChevronDown, ChevronUp, Loader2, FileDown } from "lucide-react";
+import { TrendingUp, Plus, Trash2, BookOpen, ClipboardList, Eye, MessageCircle, Pencil, CheckCircle2, Clock, Send, ChevronRight, RefreshCw, ChevronDown, ChevronUp, Loader2, FileDown, ArrowLeft, FilePlus2 } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -88,6 +88,37 @@ type SubjectMasterOption = {
   practicalMax: number;
   allGroups: boolean;
 };
+type ResultMode = "single" | "model" | "paper";
+
+const resultModeOptions = [
+  {
+    id: "single",
+    title: "Subject-wise Result",
+    description: "Enter marks and review subject results.",
+    icon: BookOpen,
+    iconClass: "border-blue-500/20 bg-blue-500/10 text-blue-500",
+  },
+  {
+    id: "model",
+    title: "Model Test",
+    description: "Create model tests and review results.",
+    icon: ClipboardList,
+    iconClass: "border-violet-500/20 bg-violet-500/10 text-violet-500",
+  },
+  {
+    id: "paper",
+    title: "Question Bank",
+    description: "Manage questions and build exam papers.",
+    icon: FilePlus2,
+    iconClass: "border-emerald-500/20 bg-emerald-500/10 text-emerald-500",
+  },
+] satisfies Array<{
+  id: ResultMode;
+  title: string;
+  description: string;
+  icon: typeof BookOpen;
+  iconClass: string;
+}>;
 
 function getDraftStudentsForSubject(
   students: any[] | undefined,
@@ -122,7 +153,7 @@ export default function EntryMarks() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
-  const [mode, setMode] = useState<"single" | "model" | "paper">("single");
+  const [mode, setMode] = useState<ResultMode | null>(null);
 
   const [selectedBatchId, setSelectedBatchId] = useState("");
   const [selectedShift, setSelectedShift] = useState("all");
@@ -816,32 +847,57 @@ export default function EntryMarks() {
       subtitle={isStudent ? "Your academic performance overview" : "Record and review student exam results"}
     >
       <div className="space-y-6">
-        {/* Tab switcher — visible to all roles */}
-        <div className="flex gap-2 p-1 bg-muted rounded-xl w-fit">
-          <Button
-            variant={mode === "single" ? "default" : "ghost"}
-            onClick={() => setMode("single")}
-            className="gap-2 rounded-lg"
-          >
-            <BookOpen className="w-4 h-4" /> Subject-wise Result
-          </Button>
-          <Button
-            variant={mode === "model" ? "default" : "ghost"}
-            onClick={() => setMode("model")}
-            className="gap-2 rounded-lg"
-          >
-            <ClipboardList className="w-4 h-4" /> Model Test
-          </Button>
-          {!isStudent && (
-            <Button
-              variant={mode === "paper" ? "default" : "ghost"}
-              onClick={() => setMode("paper")}
-              className="gap-2 rounded-lg"
-            >
-              <BookOpen className="w-4 h-4" /> Question Bank & Paper Builder
-            </Button>
-          )}
-        </div>
+        {mode === null ? (
+          <section className="mx-auto w-full max-w-4xl" aria-label="Results options">
+            <div className="mb-4">
+              <h2 className="text-lg font-bold">Choose an option</h2>
+              <p className="mt-1 text-sm text-muted-foreground">Open a results tool to get started.</p>
+            </div>
+            <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3">
+              {resultModeOptions
+                .filter((option) => option.id !== "paper" || (!!user && !isStudent))
+                .map((option) => {
+                  const Icon = option.icon;
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      onClick={() => setMode(option.id)}
+                      aria-label={`Open ${option.title}`}
+                      className="group relative flex aspect-square w-full flex-col items-start justify-between rounded-2xl border border-border bg-card p-4 text-left shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-primary/50 hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                    >
+                      <div className="flex w-full items-start justify-between gap-2">
+                        <span className={`flex h-11 w-11 items-center justify-center rounded-xl border ${option.iconClass}`}>
+                          <Icon className="h-5 w-5" aria-hidden="true" />
+                        </span>
+                        <ChevronRight className="mt-1 h-4 w-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary" aria-hidden="true" />
+                      </div>
+                      <div>
+                        <h3 className="text-base font-bold leading-snug text-card-foreground">{option.title}</h3>
+                        <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">{option.description}</p>
+                      </div>
+                    </button>
+                  );
+                })}
+            </div>
+          </section>
+        ) : (
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setMode(null)}
+                className="gap-2"
+                aria-label="Back to all Results options"
+              >
+                <ArrowLeft className="h-4 w-4" />
+                All Options
+              </Button>
+              <p className="text-sm font-semibold text-muted-foreground">
+                {resultModeOptions.find((option) => option.id === mode)?.title}
+              </p>
+            </div>
 
         {mode === "paper" && !isStudent && <QuestionBankBuilder />}
 
@@ -1896,6 +1952,8 @@ export default function EntryMarks() {
                 <p className="text-sm">Results will appear here once your Authority publishes them.</p>
               </div>
             )}
+          </div>
+        )}
           </div>
         )}
       </div>
