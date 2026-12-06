@@ -4,6 +4,8 @@ import { Download, LoaderCircle, Printer, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { fetchWithTimeout } from "@/lib/queryClient";
 import type { Deposit, Expense } from "@/lib/schemas";
+import { useToast } from "@/hooks/use-toast";
+import { downloadMonthlyStatementPdf } from "@/lib/monthly-statement-pdf";
 import {
   buildDateRangeStatement,
   formatDhakaStatementDate,
@@ -65,6 +67,8 @@ export default function MonthlyStatement() {
   const [periodMode, setPeriodMode] = useState<"month" | "range">("month");
   const [rangeFrom, setRangeFrom] = useState(initialRange.from);
   const [rangeTo, setRangeTo] = useState(initialRange.to);
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
+  const { toast } = useToast();
   const { data: expenses, isLoading: loadingExpenses, isError: expensesError } = useQuery<Expense[]>({
     queryKey: ["/api/expenses", "monthly-statement-all"],
     queryFn: () => fetchStatementRows<Expense>("/api/expenses?all=true"),
@@ -103,25 +107,46 @@ export default function MonthlyStatement() {
     document.title = originalTitle;
   }
 
+  async function downloadPdf() {
+    setIsDownloadingPdf(true);
+    try {
+      await downloadMonthlyStatementPdf(statement, statementTitle, selectedRange.from);
+      toast({ title: "PDF downloaded", description: "The A4 statement was saved to your device." });
+    } catch (error) {
+      toast({
+        variant: "destructive",
+        title: "PDF download failed",
+        description: error instanceof Error ? error.message : "Could not create the statement PDF.",
+      });
+    } finally {
+      setIsDownloadingPdf(false);
+    }
+  }
+
   return (
     <>
       <style>{`
         @media print {
-          @page { size: A4 portrait; margin: 13mm; }
-          html, body, #root { height: auto !important; min-height: 0 !important; }
+          @page { size: A4 portrait; margin: 12mm; }
+          html, body, #root { height: auto !important; min-height: 0 !important; overflow: visible !important; }
           body, body * { visibility: hidden !important; }
           #finance-monthly-statement, #finance-monthly-statement * { visibility: visible !important; }
-          #root, #root > *, #root main, #root main * { overflow: visible !important; max-height: none !important; }
+          #root :has(#finance-monthly-statement) > :not(:has(#finance-monthly-statement)) { display: none !important; }
+          #root > div, #root main { display: block !important; height: auto !important; min-height: 0 !important; }
+          #root * { overflow: visible !important; max-height: none !important; }
+          #root [class*="h-svh"], #root [class*="h-screen"] { height: auto !important; }
           #finance-monthly-statement {
-            position: absolute !important;
-            top: 0 !important;
-            left: 0 !important;
+            position: static !important;
             width: 100% !important;
+            max-width: none !important;
+            height: auto !important;
+            max-height: none !important;
             margin: 0 !important;
             padding: 0 !important;
             border: 0 !important;
             border-radius: 0 !important;
             box-shadow: none !important;
+            overflow: visible !important;
             background: #fff !important;
             color: #111827 !important;
           }
@@ -130,6 +155,7 @@ export default function MonthlyStatement() {
           #finance-monthly-statement table { width: 100%; border-collapse: collapse; }
           #finance-monthly-statement thead { display: table-header-group; }
           #finance-monthly-statement tr { break-inside: avoid; page-break-inside: avoid; }
+          #finance-monthly-statement tbody { break-inside: auto; page-break-inside: auto; }
           #finance-monthly-statement th { background: #e8eef6 !important; color: #182b45 !important; }
           #finance-monthly-statement td, #finance-monthly-statement th { border-color: #cbd5e1 !important; }
           #finance-monthly-statement .statement-row:nth-child(even) { background: #f8fafc !important; }
@@ -139,7 +165,7 @@ export default function MonthlyStatement() {
 
       <section
         id="finance-monthly-statement"
-        className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm"
+        className="rounded-2xl border border-border bg-card shadow-sm"
       >
         <div className="print-hidden flex flex-col gap-4 border-b border-border bg-muted/20 p-4 sm:flex-row sm:items-end sm:justify-between sm:p-6">
           <div>
@@ -210,9 +236,9 @@ export default function MonthlyStatement() {
               <Printer className="mr-2 h-4 w-4" />
               Print Statement
             </Button>
-            <Button onClick={openPrintDialog} disabled={isLoading || hasError || invalidRange}>
+            <Button onClick={downloadPdf} disabled={isLoading || hasError || invalidRange || isDownloadingPdf}>
               <Download className="mr-2 h-4 w-4" />
-              Download PDF
+              {isDownloadingPdf ? "Creating PDF…" : "Download PDF"}
             </Button>
           </div>
         </div>
