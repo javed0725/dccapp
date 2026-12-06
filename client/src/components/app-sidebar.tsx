@@ -1,5 +1,5 @@
 import { Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarFooter, SidebarHeader } from "@/components/ui/sidebar";
-import { LayoutDashboard, Wallet, Receipt, PiggyBank, Settings, LogOut, FileCheck, Home, Bell, ClipboardCheck } from "lucide-react";
+import { LayoutDashboard, Wallet, Receipt, Settings, LogOut, FileCheck, Home, Bell, ClipboardCheck, FileSpreadsheet } from "lucide-react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useLocation, Link } from "wouter";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -48,6 +48,7 @@ export const AppSidebar = memo(function AppSidebar({ effectiveRole, user }: AppS
     { title: "Results", url: "/results", icon: FileCheck, roles: ["teacher", "student", "admin"] },
     { title: "Attendance", url: "/attendance", icon: ClipboardCheck, roles: ["teacher", "admin"] },
     { title: "Finance", url: "/finance", icon: Receipt, roles: ["admin"] },
+    { title: "Monthly Statement", url: "/monthly-statement", icon: FileSpreadsheet, roles: ["admin"] },
     { title: "Manage", url: "/manage", icon: Settings, roles: ["admin"] },
     { title: "Notifications", url: "/notifications", icon: Bell, roles: ["admin"] },
   ].filter(item => item.roles.includes(effectiveRole)), [effectiveRole]);

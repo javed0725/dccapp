@@ -1,5 +1,5 @@
 import { Link, useLocation } from "wouter";
-import { Wallet, FileText, Key, LogOut, UserCircle, LayoutDashboard, Home, Banknote, Settings, BookUser, ClipboardCheck, GraduationCap } from "lucide-react";
+import { Wallet, FileText, Key, LogOut, UserCircle, LayoutDashboard, Home, Banknote, Settings, BookUser, ClipboardCheck, GraduationCap, FileSpreadsheet } from "lucide-react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { type User } from "@/lib/schemas";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -10,6 +10,7 @@ import { useState } from "react";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useTheme } from "@/lib/theme-context";
+import { usePortal } from "@/lib/portal-context";
 import { 
   DropdownMenu, 
   DropdownMenuContent, 
@@ -29,6 +30,7 @@ export function MobileNav() {
   const [password, setPassword] = useState("");
   const { toast } = useToast();
   const { theme } = useTheme();
+  const { activePortal } = usePortal();
 
   const passwordMutation = useMutation({
     mutationFn: async (newPassword: string) => {
@@ -61,6 +63,7 @@ export function MobileNav() {
     { href: "/results", label: "Results", icon: FileText },
     { href: "/attendance", label: "Attendance", icon: ClipboardCheck },
     { href: "/finance", label: "Finance", icon: Banknote },
+    { href: "/monthly-statement", label: "Statement", icon: FileSpreadsheet },
     { href: "/manage", label: "Manage", icon: Settings },
   ];
 
@@ -78,7 +81,8 @@ export function MobileNav() {
     { href: "/teachers", label: "Teachers", icon: BookUser },
   ];
 
-  const links = user.role === "admin" ? adminLinks : 
+  const isAdminPortal = user.role === "admin" || (user.isAuthority && activePortal === "admin");
+  const links = isAdminPortal ? adminLinks : 
                 user.role === "teacher" ? teacherLinks : 
                 studentLinks;
 
