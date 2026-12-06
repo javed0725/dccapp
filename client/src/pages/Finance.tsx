@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { Plus, Trash2, Search, Filter, ChevronDown, ChevronUp, Receipt, PiggyBank } from "lucide-react";
+import { Plus, Trash2, Search, Filter, ChevronDown, ChevronUp, Receipt, PiggyBank, FileSpreadsheet } from "lucide-react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
@@ -14,10 +14,12 @@ import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "
 import { useToast } from "@/hooks/use-toast";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { format } from "date-fns";
+import MonthlyStatement from "@/pages/MonthlyStatement";
 
 const MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
 
 type Tab = "expenses" | "deposits";
+type ExpenseView = "records" | "statement";
 
 // ── Shared helpers ────────────────────────────────────────────────────────────
 
@@ -136,6 +138,7 @@ const depositFormSchema = insertDepositSchema.extend({
 
 export default function Finance() {
   const [activeTab, setActiveTab] = useState<Tab>("expenses");
+  const [expenseView, setExpenseView] = useState<ExpenseView>("records");
   const [expenseOpen, setExpenseOpen] = useState(false);
   const [depositOpen, setDepositOpen] = useState(false);
   const [depositDeleteId, setDepositDeleteId] = useState<number | null>(null);
@@ -213,7 +216,7 @@ export default function Finance() {
   const expenseTotal = filteredExpenses?.reduce((s, e) => s + e.amount, 0) ?? 0;
   const depositTotal = filteredDeposits?.reduce((s, d) => s + d.amount, 0) ?? 0;
 
-  const action = activeTab === "expenses" ? (
+  const action = activeTab === "expenses" && expenseView === "records" ? (
     <Dialog open={expenseOpen} onOpenChange={setExpenseOpen}>
       <DialogTrigger asChild>
         <Button variant="destructive" className="shadow-lg hover:shadow-xl transition-all">
@@ -260,7 +263,7 @@ export default function Finance() {
         </Form>
       </DialogContent>
     </Dialog>
-  ) : (
+  ) : activeTab === "deposits" ? (
     <Dialog open={depositOpen} onOpenChange={setDepositOpen}>
       <DialogTrigger asChild>
         <Button className="shadow-lg hover:shadow-xl transition-all bg-emerald-600 hover:bg-emerald-700 text-white">
@@ -307,7 +310,7 @@ export default function Finance() {
         </Form>
       </DialogContent>
     </Dialog>
-  );
+  ) : null;
 
   return (
     <Layout title="Finance" subtitle="Track expenses and deposits" action={action}>
@@ -315,7 +318,7 @@ export default function Finance() {
       {/* Tab toggle */}
       <div className="flex gap-1 p-1 bg-muted/40 rounded-xl w-fit mb-5 border border-border/50">
         <button
-          onClick={() => setActiveTab("expenses")}
+          onClick={() => { setActiveTab("expenses"); setExpenseView("records"); }}
           className={`flex items-center gap-2 px-5 py-2 rounded-lg text-sm font-bold transition-all duration-200 ${
             activeTab === "expenses"
               ? "bg-white dark:bg-slate-800 shadow-sm text-red-600 border border-border/60"
@@ -342,27 +345,61 @@ export default function Finance() {
       <div className="bg-card rounded-2xl border border-border shadow-sm overflow-hidden">
         {activeTab === "expenses" ? (
           <>
-            <div className="p-4 border-b border-border/50 flex flex-col sm:flex-row gap-4 justify-between items-center bg-muted/20">
-              <div className="relative w-full sm:w-72">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-                <Input placeholder="Search expenses..." className="pl-9 bg-background" value={expenseSearch} onChange={(e) => setExpenseSearch(e.target.value)} />
-              </div>
-              <div className="flex items-center gap-4 text-sm text-muted-foreground">
-                <span className="flex items-center gap-1.5"><Filter className="w-4 h-4" />{filteredExpenses?.length || 0} records</span>
-                {expenseTotal > 0 && <span className="font-bold text-red-600">Total: -৳{expenseTotal.toLocaleString()}</span>}
-              </div>
+            <div className="flex gap-1 border-b border-border/50 bg-muted/20 px-4 pt-3">
+              <button
+                onClick={() => setExpenseView("records")}
+                aria-pressed={expenseView === "records"}
+                className={`flex items-center gap-2 rounded-t-lg border-b-2 px-4 py-2.5 text-sm font-bold transition-colors ${
+                  expenseView === "records"
+                    ? "border-primary bg-card text-primary"
+                    : "border-transparent text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <Receipt className="h-4 w-4" />
+                Expense Records
+              </button>
+              <button
+                onClick={() => setExpenseView("statement")}
+                aria-pressed={expenseView === "statement"}
+                className={`flex items-center gap-2 rounded-t-lg border-b-2 px-4 py-2.5 text-sm font-bold transition-colors ${
+                  expenseView === "statement"
+                    ? "border-primary bg-card text-primary"
+                    : "border-transparent text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <FileSpreadsheet className="h-4 w-4" />
+                Statement
+              </button>
             </div>
-            <div className="p-4">
-              {loadingExpenses ? (
-                <p className="text-center text-muted-foreground py-12">Loading records...</p>
-              ) : groupedExpenses.length === 0 ? (
-                <p className="text-center text-muted-foreground py-12">No expense records found.</p>
-              ) : (
-                groupedExpenses.map(([month, items], idx) => (
-                  <ExpenseMonthGroup key={month} month={month} expenses={items} onDelete={handleExpenseDelete} isPending={deleteExpense.isPending} defaultOpen={idx === 0} />
-                ))
-              )}
-            </div>
+            {expenseView === "statement" ? (
+              <div className="p-3 sm:p-5">
+                <MonthlyStatement />
+              </div>
+            ) : (
+              <>
+                <div className="p-4 border-b border-border/50 flex flex-col sm:flex-row gap-4 justify-between items-center bg-muted/20">
+                  <div className="relative w-full sm:w-72">
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                    <Input placeholder="Search expenses..." className="pl-9 bg-background" value={expenseSearch} onChange={(e) => setExpenseSearch(e.target.value)} />
+                  </div>
+                  <div className="flex items-center gap-4 text-sm text-muted-foreground">
+                    <span className="flex items-center gap-1.5"><Filter className="w-4 h-4" />{filteredExpenses?.length || 0} records</span>
+                    {expenseTotal > 0 && <span className="font-bold text-red-600">Total: -৳{expenseTotal.toLocaleString()}</span>}
+                  </div>
+                </div>
+                <div className="p-4">
+                  {loadingExpenses ? (
+                    <p className="text-center text-muted-foreground py-12">Loading records...</p>
+                  ) : groupedExpenses.length === 0 ? (
+                    <p className="text-center text-muted-foreground py-12">No expense records found.</p>
+                  ) : (
+                    groupedExpenses.map(([month, items], idx) => (
+                      <ExpenseMonthGroup key={month} month={month} expenses={items} onDelete={handleExpenseDelete} isPending={deleteExpense.isPending} defaultOpen={idx === 0} />
+                    ))
+                  )}
+                </div>
+              </>
+            )}
           </>
         ) : (
           <>

@@ -1,5 +1,5 @@
 import { Link, useLocation } from "wouter";
-import { Wallet, FileText, Key, LogOut, UserCircle, LayoutDashboard, Home, Banknote, Settings, BookUser, ClipboardCheck, GraduationCap, FileSpreadsheet } from "lucide-react";
+import { Wallet, FileText, Key, LogOut, UserCircle, LayoutDashboard, Home, Banknote, Settings, BookUser, ClipboardCheck, GraduationCap } from "lucide-react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { type User } from "@/lib/schemas";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -63,7 +63,6 @@ export function MobileNav() {
     { href: "/results", label: "Results", icon: FileText },
     { href: "/attendance", label: "Attendance", icon: ClipboardCheck },
     { href: "/finance", label: "Finance", icon: Banknote },
-    { href: "/monthly-statement", label: "Statement", icon: FileSpreadsheet },
     { href: "/manage", label: "Manage", icon: Settings },
   ];
 

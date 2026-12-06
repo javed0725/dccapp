@@ -60,16 +60,18 @@ type DatedMoneyEvent = {
   kind: "credit" | "debit";
 };
 
-function getDhakaMonthIndex(date: Date): number | null {
+function getDhakaDateKey(date: Date): string | null {
   if (!Number.isFinite(date.getTime())) return null;
   const parts = new Intl.DateTimeFormat("en-US", {
     year: "numeric",
     month: "2-digit",
+    day: "2-digit",
     timeZone: "Asia/Dhaka",
   }).formatToParts(date);
-  const year = Number(parts.find((part) => part.type === "year")?.value);
-  const month = Number(parts.find((part) => part.type === "month")?.value);
-  return Number.isFinite(year) && month >= 1 && month <= 12 ? year * 12 + month - 1 : null;
+  const year = parts.find((part) => part.type === "year")?.value;
+  const month = parts.find((part) => part.type === "month")?.value;
+  const day = parts.find((part) => part.type === "day")?.value;
+  return year && month && day ? `${year}-${month}-${day}` : null;
 }
 
 function asMoney(value: number | string | null | undefined): number {
@@ -81,20 +83,36 @@ function roundMoney(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
+function validDateKey(value: string): string | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return null;
+  const [, yearText, monthText, dayText] = match;
+  const year = Number(yearText);
+  const month = Number(monthText);
+  const day = Number(dayText);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) return null;
+  return value;
+}
+
 /**
- * Builds a cash statement from deposits and expenses, using actual transaction
- * dates in the Dhaka calendar. Fee receipts are intentionally not accepted here:
- * handed-over collections already appear as deposits, so adding receipts would
- * count the same cash twice.
+ * Builds a cash statement for an inclusive Dhaka-calendar date range. Fee
+ * receipts are excluded because handed-over collections already appear as
+ * deposits and counting both would duplicate the same cash.
  */
-export function buildMonthlyStatement(
+export function buildDateRangeStatement(
   deposits: StatementSourceRow[],
   expenses: StatementSourceRow[],
-  year: number,
-  month: number,
+  fromDate: string,
+  toDate: string,
 ): MonthlyStatement {
-  const targetMonthIndex = year * 12 + month - 1;
-  if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) {
+  const startKey = validDateKey(fromDate);
+  const endKey = validDateKey(toDate);
+  if (!startKey || !endKey || startKey > endKey) {
     return { openingBalance: 0, rows: [], totalDebits: 0, totalCredits: 0, closingBalance: 0 };
   }
 
@@ -116,8 +134,8 @@ export function buildMonthlyStatement(
   ].filter((event) => Number.isFinite(event.date.getTime()));
 
   const openingEvents = events.filter((event) => {
-    const eventMonthIndex = getDhakaMonthIndex(event.date);
-    return eventMonthIndex !== null && eventMonthIndex < targetMonthIndex;
+    const eventDateKey = getDhakaDateKey(event.date);
+    return eventDateKey !== null && eventDateKey < startKey;
   });
   let balance = roundMoney(openingEvents.reduce(
     (total, event) => total + (event.kind === "credit" ? event.amount : -event.amount),
@@ -126,7 +144,10 @@ export function buildMonthlyStatement(
   const openingBalance = balance;
 
   const monthEvents = events
-    .filter((event) => getDhakaMonthIndex(event.date) === targetMonthIndex)
+    .filter((event) => {
+      const eventDateKey = getDhakaDateKey(event.date);
+      return eventDateKey !== null && eventDateKey >= startKey && eventDateKey <= endKey;
+    })
     .sort((a, b) => a.date.getTime() - b.date.getTime() || a.id.localeCompare(b.id));
 
   let totalDebits = 0;
@@ -155,6 +176,22 @@ export function buildMonthlyStatement(
     totalCredits,
     closingBalance: balance,
   };
+}
+
+export function buildMonthlyStatement(
+  deposits: StatementSourceRow[],
+  expenses: StatementSourceRow[],
+  year: number,
+  month: number,
+): MonthlyStatement {
+  if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) {
+    return { openingBalance: 0, rows: [], totalDebits: 0, totalCredits: 0, closingBalance: 0 };
+  }
+  const monthText = String(month).padStart(2, "0");
+  const fromDate = `${year}-${monthText}-01`;
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const toDate = `${year}-${monthText}-${String(lastDay).padStart(2, "0")}`;
+  return buildDateRangeStatement(deposits, expenses, fromDate, toDate);
 }
 
 export function formatDhakaStatementDate(date: Date): string {

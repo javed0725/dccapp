@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildMonthlyStatement,
+  buildDateRangeStatement,
   calculateGlobalCurrentBalance,
   formatDhakaStatementDate,
   getDhakaCalendarMonth,
@@ -52,4 +53,30 @@ test("monthly statement carries prior cash forward and runs deposits and expense
 
 test("Dhaka statement dates use the expected ledger format", () => {
   assert.equal(formatDhakaStatementDate(new Date("2026-11-30T18:00:00.000Z")), "01-DEC-26");
+});
+
+test("date-range statement recalculates opening balance and totals for exact inclusive dates", () => {
+  const statement = buildDateRangeStatement(
+    [
+      { id: 1, description: "Before range", amount: 700, date: "2026-10-01T08:00:00.000Z" },
+      { id: 2, description: "November deposit", amount: 400, date: "2026-11-01T08:00:00.000Z" },
+      { id: 3, description: "After range", amount: 900, date: "2026-12-10T18:00:00.000Z" },
+    ],
+    [
+      { id: 1, description: "Range start expense", amount: 200, date: "2026-10-14T20:00:00.000Z" },
+      { id: 2, description: "Range end expense", amount: 50, date: "2026-12-10T17:00:00.000Z" },
+    ],
+    "2026-10-15",
+    "2026-12-10",
+  );
+
+  assert.equal(statement.openingBalance, 700);
+  assert.deepEqual(statement.rows.map((row) => row.description), [
+    "Range start expense",
+    "November deposit",
+    "Range end expense",
+  ]);
+  assert.equal(statement.totalDebits, 250);
+  assert.equal(statement.totalCredits, 400);
+  assert.equal(statement.closingBalance, 850);
 });
