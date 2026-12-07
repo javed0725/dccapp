@@ -20,7 +20,7 @@ import { api } from "../shared/routes.js";
 import { z } from "zod";
 import { setupAuth } from "./auth/auth.js";
 import bcrypt from "bcryptjs";
-import { batchDetailsSchema, admissionFeeSchema, AdmissionInputError } from "../shared/admission.js";
+import { ADMISSION_FEE_MONTH, batchDetailsSchema, admissionFeeSchema, AdmissionInputError } from "../shared/admission.js";
 import { execSync } from "child_process";
 import { renderAttendancePdf } from "./attendance-pdf.js";
 import {
@@ -899,7 +899,10 @@ export async function registerRoutes(
     const [last] = await db
       .select({ amount: incomesTable.amount })
       .from(incomesTable)
-      .where(eq(incomesTable.studentId, studentId))
+      .where(and(
+        eq(incomesTable.studentId, studentId),
+        sql`${incomesTable.month} <> ${ADMISSION_FEE_MONTH}`,
+      ))
       .orderBy(desc(incomesTable.date))
       .limit(1);
     return res.json(last ?? null);
