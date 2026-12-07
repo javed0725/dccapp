@@ -37,6 +37,7 @@ import {
   sameAcademicGroup,
 } from "../shared/model-test-results.js";
 import { getDhakaCalendarMonth } from "../shared/financial-balance.js";
+import { paymentNotificationMessage } from "../shared/payment-notifications.js";
 
 function removePassword<T extends { password?: string } | null | undefined>(user: T) {
   if (!user) return user;
@@ -676,34 +677,27 @@ export async function registerRoutes(
         studentCustomId: req.body.studentCustomId || null
       };
       const studentInput = api.students.create.input.parse(payload);
-      const student = await storage.createStudent({
-        ...studentInput,
-        addedByUserId: (req.user as any).id,
-      } as any);
-      console.log(`[BACKEND LOG] Created student: ${student.name}`);
-      
-      // If student has a custom ID, create a user account for them
-      if (student.studentCustomId) {
-        const defaultPassword = await bcrypt.hash("password123", 10);
-        const user = await storage.createUser({
-          username: student.studentCustomId,
-          password: defaultPassword,
-          role: "student"
-        });
-        await storage.updateStudent(student.id, { userId: user.id });
+      const { existingStudentId, admittedByUserId } = z.object({
+        existingStudentId: z.number().int().positive().optional(),
+        admittedByUserId: z.number().int().positive().optional(),
+      }).parse(req.body);
+      const recorder = req.user as any;
+      const admittingStaff = admittedByUserId ? await storage.getUser(admittedByUserId) : recorder;
+      if (!admittingStaff || !["teacher", "admin"].includes(admittingStaff.role)) {
+        return res.status(400).json({ message: "Choose a valid admitting teacher or admin." });
       }
-
-      // Notification trigger: admission
-      try {
-        const batches = await storage.getBatches();
-        const batch = batches.find(b => b.id === student.batchId);
-        await storage.createNotification(
-          `New student ${student.name} admitted to ${batch?.name ?? "a batch"}.`,
-          "admission"
-        );
-      } catch (_) {}
-      
-      res.status(201).json(student);
+      if (existingStudentId && !await storage.getStudent(existingStudentId)) {
+        return res.status(404).json({ message: "The selected existing student was not found." });
+      }
+      const passwordHash = !existingStudentId && studentInput.studentCustomId
+        ? await bcrypt.hash("password123", 10) : undefined;
+      const { student, event } = await storage.admitStudent(
+        studentInput, recorder.id, admittingStaff.name || admittingStaff.username,
+        existingStudentId, passwordHash,
+      );
+      res.status(201).json({
+        ...student, admissionEventDate: event.admittedAt, admittingTeacherName: event.admittedByName,
+      });
     } catch (err) {
       if (err instanceof z.ZodError) {
         console.error("Zod Validation Error in api.students.create:", JSON.stringify(err.errors, null, 2));
@@ -713,6 +707,9 @@ export async function registerRoutes(
           details: err.errors
         });
       } else {
+        if ((err as any)?.code === "23505" || (err as any)?.cause?.code === "23505") {
+          return res.status(409).json({ message: "This registration ID already exists. Select the existing student to re-admit them without creating a duplicate." });
+        }
         console.error("Unexpected Error in api.students.create:", err);
         res.status(500).json({ message: "Internal server error" });
       }
@@ -955,7 +952,11 @@ export async function registerRoutes(
         const studentsList = await storage.getStudents();
         const student = studentsList.find((s: any) => s.id === input.studentId);
         await storage.createNotification(
-          `Payment of ৳${input.amount} received from ${student?.name ?? "a student"} for ${input.month}.`,
+          paymentNotificationMessage({
+            studentName: student?.name ?? "a student", amount: input.amount, month: input.month,
+            collectorName: receiver.name || receiver.username,
+            recorderName: (req.user as any).name || (req.user as any).username,
+          }),
           "payment"
         );
       } catch (_) {}
@@ -2395,6 +2396,27 @@ export async function registerRoutes(
   });
 
   // Notification API routes
+  app.get("/api/admission-events", async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    try {
+      res.json(await storage.getAdmissionEvents());
+    } catch {
+      res.status(500).json({ message: "Could not load recent admission events" });
+    }
+  });
+
+  app.delete("/api/admission-events/:id", async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ message: "Invalid admission event id" });
+    try {
+      if (!await storage.deleteAdmissionEvent(id)) return res.status(404).json({ message: "Admission event not found" });
+      res.sendStatus(204);
+    } catch {
+      res.status(500).json({ message: "Could not delete admission event" });
+    }
+  });
+
   app.get("/api/notifications", async (req, res) => {
     if (!requireAdmin(req, res)) return;
     const notifs = await storage.getNotifications();

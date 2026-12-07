@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Layout } from "@/components/Layout";
-import { useBatches, useCreateStudent, useStudents, useUpdateStudent } from "@/hooks/use-finance";
+import { useBatches, useStudents } from "@/hooks/use-finance";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription } from "@/components/ui/dialog";
@@ -13,8 +13,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
 import { UserPlus, CheckCircle2, GraduationCap, RefreshCw, Phone, BadgeCheck, Users, Printer, Download } from "lucide-react";
-import { queryClient } from "@/lib/queryClient";
-import { useQuery } from "@tanstack/react-query";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { type AdmissionOption, type User } from "@/lib/schemas";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Badge } from "@/components/ui/badge";
@@ -49,8 +49,12 @@ export default function Admission() {
   const studentNameSuggestionsRef = useRef<HTMLDivElement>(null);
   const { data: batches } = useBatches();
   const { data: students, refetch: refetchStudents } = useStudents();
-  const createStudent = useCreateStudent();
-  const updateStudent = useUpdateStudent();
+  const admissionMutation = useMutation({
+    mutationFn: async (data: Record<string, unknown>) => {
+      const response = await apiRequest("POST", "/api/students", data);
+      return response.json();
+    },
+  });
   const { toast } = useToast();
   const { data: user } = useQuery<User>({ queryKey: ["/api/user"] });
   const { data: siteSettings, isSuccess: siteSettingsLoaded } = useQuery<Record<string, string>>({
@@ -88,8 +92,8 @@ export default function Admission() {
   const existingStudentSuggestions = selectedBatchId > 0 && studentNameQuery
     ? ((students as any[] | undefined) ?? [])
       .filter((student) =>
-        Number(student.batchId) === selectedBatchId &&
-        String(student.name || "").toLocaleLowerCase().includes(studentNameQuery),
+        String(student.name || "").toLocaleLowerCase().includes(studentNameQuery) ||
+        String(student.studentCustomId || "").toLocaleLowerCase().includes(studentNameQuery),
       )
       .slice(0, 6)
     : [];
@@ -189,6 +193,9 @@ export default function Admission() {
         setAdmittingTeacherId(user?.id ? String(user.id) : "");
         queryClient.invalidateQueries({ queryKey: ["/api/students"] });
         queryClient.invalidateQueries({ queryKey: ["/api/batches"] });
+        queryClient.invalidateQueries({ queryKey: ["/api/admission-events"] });
+        queryClient.invalidateQueries({ queryKey: ["/api/notifications"] });
+        queryClient.invalidateQueries({ queryKey: ["/api/notifications/unread-count"] });
         let receiptSettings = siteSettings;
          let contactData = receiptContacts;
          const [freshSettings, freshContacts] = await Promise.all([
@@ -202,7 +209,7 @@ export default function Admission() {
          receiptSettings = freshSettings;
          contactData = freshContacts;
         const batch = ((batches as any[] | undefined) ?? []).find((item) => item.id === student.batchId);
-        const admissionDate = reAdmission ? new Date().toISOString() : student.admissionDate ?? new Date().toISOString();
+        const admissionDate = student.admissionEventDate ?? new Date().toISOString();
         const batchId = Number(student.batchId);
         setAdmittedStudent({
           receiptId: `${student.id}-${Date.now()}`,
@@ -215,7 +222,7 @@ export default function Admission() {
           academicGroup: student.academicGroup || null,
           shift: student.shift || null,
           admissionDate,
-          admittingTeacher: selectedAdmittingTeacher.name,
+          admittingTeacher: student.admittingTeacherName ?? selectedAdmittingTeacher.name,
             contactNumbers: getAdmissionReceiptContactNumbers(contactData?.phoneNumbers),
             coachingAddress: getLandingAddress(receiptSettings?.[LANDING_ADDRESS_KEY]),
           ...getAdmissionReceiptLinks(receiptSettings ?? {}, batchId),
@@ -229,14 +236,11 @@ export default function Admission() {
       toast({ variant: "destructive", title: "Admission Failed", description: error.message });
     };
 
-    if (selectedExistingStudentId !== null) {
-      updateStudent.mutate({
-        id: selectedExistingStudentId,
-        data: { ...submittedValues, isActive: true },
-      }, { onSuccess: handleSuccess, onError: handleError });
-      return;
-    }
-    createStudent.mutate(submittedValues, { onSuccess: handleSuccess, onError: handleError });
+    admissionMutation.mutate({
+      ...submittedValues,
+      admittedByUserId: Number(admittingTeacherId),
+      ...(selectedExistingStudentId !== null ? { existingStudentId: selectedExistingStudentId } : {}),
+    }, { onSuccess: handleSuccess, onError: handleError });
   }
 
   function selectExistingStudent(student: any) {
@@ -367,8 +371,8 @@ export default function Admission() {
                             <Select
                               onValueChange={(value) => {
                                 field.onChange(value);
-                                setSelectedExistingStudentId(null);
                                 setStudentSuggestionsOpen(false);
+                                if (selectedExistingStudentId !== null) return;
                                 form.setValue("name", "");
                                 form.setValue("studentCustomId", "");
                                 form.setValue("mobileNumber", "");
@@ -458,6 +462,7 @@ export default function Admission() {
                                       <span className="font-medium">{student.name}</span>
                                       <span className="text-xs text-muted-foreground">
                                         ID {student.studentCustomId || student.id}
+                                        {` · ${((batches as any[]) ?? []).find((batch) => batch.id === student.batchId)?.name || "Class not recorded"}`}
                                         {student.academicGroup ? ` · ${student.academicGroup}` : ""}
                                         {student.shift ? ` · ${student.shift}` : ""}
                                         {student.isActive === false ? " · Inactive" : ""}
@@ -469,14 +474,14 @@ export default function Admission() {
                                       aria-live="polite"
                                       className="pointer-events-none select-none whitespace-normal px-2.5 py-1.5 text-xs leading-4 text-muted-foreground"
                                     >
-                                      No matching student in this class. Continue with manual entry.
+                                      No matching student. Continue with a new admission.
                                     </p>
                                   )}
                                 </div>
                               )}
                             </div>
                             {selectedExistingStudentId !== null && (
-                              <p className="text-xs text-primary">Existing student selected. Confirming will update and reactivate this record.</p>
+                              <p className="text-xs text-primary">Existing profile selected. Re-admission keeps the same ID and payment history, updates the class/details, and logs a new admission event.</p>
                             )}
                             <FormMessage />
                           </FormItem>
@@ -626,8 +631,8 @@ export default function Admission() {
                           <p className="text-sm text-destructive">Select who processed this admission.</p>
                         )}
                       </FormItem>
-                      <Button type="submit" className="w-full h-11" disabled={createStudent.isPending || updateStudent.isPending}>
-                        {createStudent.isPending || updateStudent.isPending
+                      <Button type="submit" className="w-full h-11" disabled={admissionMutation.isPending}>
+                        {admissionMutation.isPending
                           ? "Processing..."
                           : selectedExistingStudentId !== null ? "Confirm Re-admission" : "Confirm Admission"}
                       </Button>

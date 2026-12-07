@@ -69,6 +69,23 @@ export const students = pgTable("students", {
   isActive: boolean("is_active").notNull().default(true),
 });
 
+// Event history starts when this table is installed; never backfill from students.
+export const admissionEvents = pgTable("dcc_admission_events", {
+  id: serial("id").primaryKey(),
+  studentId: integer("student_id").references(() => students.id, { onDelete: "set null" }),
+  studentName: text("student_name").notNull(),
+  studentCustomId: text("student_custom_id"),
+  batchName: text("batch_name").notNull(),
+  kind: text("kind").notNull(),
+  admittedAt: timestamp("admitted_at", { withTimezone: true }).defaultNow().notNull(),
+  admittedByName: text("admitted_by_name").notNull(),
+  recordedByUserId: integer("recorded_by_user_id").references(() => users.id, { onDelete: "set null" }),
+}, (table) => ({
+  recentIndex: index("dcc_admission_events_recent_idx").on(table.admittedAt, table.id),
+}));
+
+export type AdmissionEvent = typeof admissionEvents.$inferSelect;
+
 export const incomes = pgTable("incomes", {
   id: serial("id").primaryKey(),
   studentId: integer("student_id").references(() => students.id).notNull(),

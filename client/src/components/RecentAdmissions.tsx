@@ -5,14 +5,9 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import type { AdmissionEvent } from "@shared/schema";
 
-type Admission = {
-  id: number;
-  name: string;
-  admissionDate: string | null;
-  batch?: { name: string } | null;
-  addedByUser?: { name?: string | null; username?: string } | null;
-};
+type Admission = Omit<AdmissionEvent, "admittedAt"> & { admittedAt: string };
 
 const admissionDateFormat = new Intl.DateTimeFormat("en-GB", {
   timeZone: "Asia/Dhaka", day: "2-digit", month: "short", year: "numeric",
@@ -23,17 +18,15 @@ export function RecentAdmissions() {
   const { toast } = useToast();
   const [target, setTarget] = useState<Admission | null>(null);
   const [visibleCount, setVisibleCount] = useState(12);
-  const { data = [], isLoading, isError, refetch } = useQuery<Admission[]>({ queryKey: ["/api/students"] });
+  const { data = [], isLoading, isError, refetch } = useQuery<Admission[]>({ queryKey: ["/api/admission-events"] });
   const admissions = [...data].sort((a, b) =>
-    (b.admissionDate ? new Date(b.admissionDate).getTime() : 0) -
-    (a.admissionDate ? new Date(a.admissionDate).getTime() : 0) || b.id - a.id);
+    new Date(b.admittedAt).getTime() - new Date(a.admittedAt).getTime() || b.id - a.id);
   const deletion = useMutation({
-    mutationFn: (id: number) => apiRequest("DELETE", `/api/students/${id}`),
+    mutationFn: (id: number) => apiRequest("DELETE", `/api/admission-events/${id}`),
     onSuccess: () => {
-      ["/api/students", "/api/dashboard", "/api/stats"].forEach((key) =>
-        queryClient.invalidateQueries({ queryKey: [key] }));
+      queryClient.invalidateQueries({ queryKey: ["/api/admission-events"] });
       setTarget(null);
-      toast({ title: "Admission deleted", description: "The student record has been removed." });
+      toast({ title: "Admission event deleted", description: "The student's directory profile and payments are unchanged." });
     },
     onError: (error: Error) => toast({ title: "Could not delete admission", description: error.message, variant: "destructive" }),
   });
@@ -46,24 +39,25 @@ export function RecentAdmissions() {
         </div>
         <div>
           <h2 id="recent-admissions-heading" className="text-xl font-black text-primary">Recent Admissions</h2>
-          <p className="text-xs text-muted-foreground">Latest admissions first · {admissions.length} students</p>
+          <p className="text-xs text-muted-foreground">Latest admissions first · {admissions.length} events</p>
         </div>
       </div>
       {isLoading ? <p className="text-sm text-muted-foreground">Loading admissions…</p> :
         isError ? <div role="alert">Could not load admissions. <Button variant="outline" onClick={() => refetch()}>Retry</Button></div> :
-        admissions.length === 0 ? <p className="text-sm text-muted-foreground">No admissions yet.</p> :
+        admissions.length === 0 ? <p className="text-sm text-muted-foreground">No new admissions yet. New admissions and re-admissions will appear here.</p> :
         <div className="space-y-3">
           {admissions.slice(0, visibleCount).map((student) => (
             <article key={student.id} data-testid={`admission-item-${student.id}`} className="rounded-2xl border p-4 flex items-start justify-between gap-3">
               <div className="min-w-0 space-y-1">
-                <h3 className="font-bold break-words">{student.name}</h3>
-                <p className="text-sm">{student.batch?.name || "Class / batch not recorded"}</p>
+                <h3 className="font-bold break-words">{student.studentName}</h3>
+                <p className="text-sm">{student.batchName} · {student.kind === "readmission" ? "Re-admission" : "New admission"}</p>
+                {student.studentCustomId && <p className="text-xs text-muted-foreground">Registration: {student.studentCustomId}</p>}
                 <p className="text-xs text-muted-foreground">
-                  {student.admissionDate ? `${admissionDateFormat.format(new Date(student.admissionDate))} (Dhaka)` : "Admission date not recorded"}
+                  {`${admissionDateFormat.format(new Date(student.admittedAt))} (Dhaka)`}
                 </p>
-                <p className="text-xs text-muted-foreground">Admitted by: {student.addedByUser?.name || student.addedByUser?.username || "Not recorded"}</p>
+                <p className="text-xs text-muted-foreground">Admitted by: {student.admittedByName || "Not recorded"}</p>
               </div>
-              <Button variant="ghost" size="icon" className="shrink-0 text-destructive" aria-label={`Delete admission for ${student.name}`} onClick={() => setTarget(student)}>
+              <Button variant="ghost" size="icon" className="shrink-0 text-destructive" aria-label={`Delete admission event for ${student.studentName}`} onClick={() => setTarget(student)}>
                 <Trash2 className="w-4 h-4" />
               </Button>
             </article>
@@ -73,13 +67,13 @@ export function RecentAdmissions() {
       <AlertDialog open={target !== null} onOpenChange={(open) => { if (!open && !deletion.isPending) setTarget(null); }}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete admission?</AlertDialogTitle>
-            <AlertDialogDescription>Permanently delete the student record for {target?.name}? This cannot be undone. Students with linked payments, results, or other records cannot be deleted here.</AlertDialogDescription>
+            <AlertDialogTitle>Delete admission event?</AlertDialogTitle>
+            <AlertDialogDescription>Remove this admission event for {target?.studentName} from Recent Admissions? This cannot be undone. The student's profile, registration ID, and payment history will not be deleted.</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={deletion.isPending}>Cancel</AlertDialogCancel>
             <AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90" disabled={deletion.isPending} onClick={(event) => { event.preventDefault(); if (target) deletion.mutate(target.id); }}>
-              {deletion.isPending ? "Deleting…" : "Delete admission"}
+              {deletion.isPending ? "Deleting…" : "Delete event"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

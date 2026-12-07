@@ -78,6 +78,13 @@
       "when": 1796475247230,
       "tag": "0010_question_bank_subjects",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796629800000,
+      "tag": "0011_admission_events",
+      "breakpoints": true
     }
   ]
 }

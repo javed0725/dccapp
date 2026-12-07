@@ -1,6 +1,6 @@
 import { db } from "./db.js";
 import { 
-  incomes, expenses, deposits, batches, admissionOptions, subjectMasterList, students, users, results, questionBankItems, questionBankSubjects, modelTestDrafts, notifications, siteSettings,
+  incomes, expenses, deposits, batches, admissionOptions, admissionEvents, subjectMasterList, students, users, results, questionBankItems, questionBankSubjects, modelTestDrafts, notifications, siteSettings,
   collectionTracking, collectionClearEvents, attendance, zktecoLogs, classRoutines,
   type Income, type InsertIncome, 
   type Expense, type InsertExpense,
@@ -16,6 +16,7 @@ import {
   type ModelTestDraft,
   type ModelTestSubject,
   type Notification,
+  type AdmissionEvent,
   type CollectionTracking,
   type CollectionClearEvent,
   type Attendance, type InsertAttendance,
@@ -23,6 +24,7 @@ import {
   type ClassRoutine, type InsertClassRoutine,
 } from "../shared/schema.js";
 import { eq, desc, asc, inArray, sql, and, gte, lte } from "drizzle-orm";
+import { enrichPaymentNotifications } from "../shared/payment-notifications.js";
 
 function removePassword<T extends User | null | undefined>(user: T) {
   if (!user) return user;
@@ -52,6 +54,9 @@ export interface IStorage {
   getStudent(id: number): Promise<Student | undefined>;
   getStudents(): Promise<any[]>;
   createStudent(student: InsertStudent): Promise<Student>;
+  admitStudent(data: InsertStudent, recordedByUserId: number, admittedByName: string, existingStudentId?: number, passwordHash?: string): Promise<{ student: Student; event: AdmissionEvent }>;
+  getAdmissionEvents(): Promise<AdmissionEvent[]>;
+  deleteAdmissionEvent(id: number): Promise<boolean>;
   updateStudent(id: number, data: Partial<Student>): Promise<Student>;
   deleteStudent(id: number): Promise<void>;
   
@@ -217,6 +222,50 @@ export class DatabaseStorage implements IStorage {
   async createStudent(insertStudent: InsertStudent): Promise<Student> {
     const [student] = await db.insert(students).values(insertStudent).returning();
     return student;
+  }
+
+  async admitStudent(data: InsertStudent, recordedByUserId: number, admittedByName: string, existingStudentId?: number, passwordHash?: string) {
+    return db.transaction(async (tx) => {
+      let student: Student;
+      if (existingStudentId) {
+        const [existing] = await tx.select().from(students).where(eq(students.id, existingStudentId)).for("update");
+        if (!existing) throw new Error("Student not found");
+        // Re-admission changes the class/profile but never the original identity.
+        const { studentCustomId: _ignoredId, ...profile } = data;
+        [student] = await tx.update(students).set({ ...profile, isActive: true })
+          .where(eq(students.id, existingStudentId)).returning();
+      } else {
+        [student] = await tx.insert(students).values({ ...data, addedByUserId: recordedByUserId }).returning();
+        if (student.studentCustomId) {
+          if (!passwordHash) throw new Error("Student account password was not prepared");
+          const [account] = await tx.insert(users).values({
+            username: student.studentCustomId, password: passwordHash, role: "student",
+          }).returning();
+          [student] = await tx.update(students).set({ userId: account.id }).where(eq(students.id, student.id)).returning();
+        }
+      }
+      const [batch] = await tx.select().from(batches).where(eq(batches.id, student.batchId));
+      if (!batch) throw new Error("Class / batch not found");
+      const [event] = await tx.insert(admissionEvents).values({
+        studentId: student.id, studentName: student.name, studentCustomId: student.studentCustomId,
+        batchName: batch.name, kind: existingStudentId ? "readmission" : "admission",
+        admittedByName, recordedByUserId,
+      }).returning();
+      await tx.insert(notifications).values({
+        type: "admission",
+        message: `${existingStudentId ? "Student" : "New student"} ${student.name} ${existingStudentId ? "re-admitted" : "admitted"} to ${batch.name}. Admitted by: ${admittedByName}.`,
+      });
+      return { student, event };
+    });
+  }
+
+  async getAdmissionEvents(): Promise<AdmissionEvent[]> {
+    return db.select().from(admissionEvents).orderBy(desc(admissionEvents.admittedAt), desc(admissionEvents.id));
+  }
+
+  async deleteAdmissionEvent(id: number): Promise<boolean> {
+    const deleted = await db.delete(admissionEvents).where(eq(admissionEvents.id, id)).returning({ id: admissionEvents.id });
+    return deleted.length > 0;
   }
 
   async updateStudent(id: number, data: Partial<Student>): Promise<Student> {
@@ -730,8 +779,22 @@ export class DatabaseStorage implements IStorage {
   }
 
   async getNotifications(): Promise<Notification[]> {
-    return await db.select().from(notifications)
+    const rows = await db.select().from(notifications)
       .orderBy(desc(notifications.createdAt), desc(notifications.id));
+    if (!rows.some((row) => row.type === "payment" && !row.message.includes("Collected by:"))) return rows;
+    const [payments, staff] = await Promise.all([
+      db.select({ studentName: students.name, amount: incomes.amount, month: incomes.month,
+        date: incomes.date, receivedByUserId: incomes.receivedByUserId,
+        recordedBy: incomes.recordedBy, addedBy: incomes.addedBy })
+        .from(incomes).innerJoin(students, eq(incomes.studentId, students.id)),
+      db.select({ id: users.id, name: users.name, username: users.username }).from(users),
+    ]);
+    const names = new Map(staff.map((user) => [user.id, user.name || user.username]));
+    return enrichPaymentNotifications(rows, payments.map((payment) => ({
+      ...payment,
+      collectorName: payment.receivedByUserId ? names.get(payment.receivedByUserId) || null : null,
+      recorderName: (payment.recordedBy ? names.get(payment.recordedBy) : null) || payment.addedBy || null,
+    })));
   }
 
   async deleteNotification(id: number): Promise<boolean> {
