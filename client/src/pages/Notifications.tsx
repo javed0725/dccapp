@@ -1,12 +1,15 @@
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { Bell, UserPlus, Wallet, FileCheck, CheckCheck, Banknote, RefreshCw, RotateCcw, Undo2, ChevronDown } from "lucide-react";
+import { Bell, UserPlus, Wallet, FileCheck, CheckCheck, Banknote, RefreshCw, RotateCcw, Undo2, ChevronDown, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { formatDistanceToNow, format } from "date-fns";
 import { useToast } from "@/hooks/use-toast";
 import { MobileNav } from "@/components/Navigation";
 import type { Notification } from "@shared/schema";
+import { RecentAdmissions } from "@/components/RecentAdmissions";
+import { NotificationHoldTarget } from "@/components/NotificationHoldTarget";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 
 type PaymentDetail = {
   id: number;
@@ -313,8 +316,21 @@ export function CollectionSummaryPanel() {
 }
 
 export default function Notifications() {
-  const { data: notifications = [], isLoading } = useQuery<Notification[]>({
+  const { toast } = useToast();
+  const [visibleCount, setVisibleCount] = useState(12);
+  const [deleteTarget, setDeleteTarget] = useState<Notification | null>(null);
+  const { data: notifications = [], isLoading, isError, refetch } = useQuery<Notification[]>({
     queryKey: ["/api/notifications"],
+  });
+  const deleteNotification = useMutation({
+    mutationFn: (id: number) => apiRequest("DELETE", `/api/notifications/${id}`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/notifications"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/notifications/unread-count"] });
+      setDeleteTarget(null);
+      toast({ title: "Notification deleted" });
+    },
+    onError: (error: Error) => toast({ title: "Could not delete notification", description: error.message, variant: "destructive" }),
   });
 
   const markAllRead = useMutation({
@@ -329,6 +345,8 @@ export default function Notifications() {
 
   return (
     <div className="max-w-2xl mx-auto space-y-8">
+      <RecentAdmissions />
+      <div className="border-t border-border" />
 
       {/* ── Notifications ── */}
       <div className="space-y-4">
@@ -359,7 +377,10 @@ export default function Notifications() {
           )}
         </div>
 
-        {isLoading ? (
+        <p className="text-xs text-muted-foreground">Hold a notification to delete it, or use its trash button.</p>
+        {isError ? (
+          <div role="alert">Could not load notifications. <Button variant="outline" onClick={() => refetch()}>Retry</Button></div>
+        ) : isLoading ? (
           <div className="space-y-3">
             {[...Array(5)].map((_, i) => (
               <div key={i} className="h-20 rounded-2xl bg-muted animate-pulse" />
@@ -377,13 +398,13 @@ export default function Notifications() {
           </div>
         ) : (
           <div className="space-y-3">
-            {notifications.map((notif) => {
+            {notifications.slice(0, visibleCount).map((notif) => {
               const config =
                 TYPE_CONFIG[notif.type as keyof typeof TYPE_CONFIG] ?? TYPE_CONFIG.result;
               const Icon = config.icon;
               return (
+                <NotificationHoldTarget key={notif.id} onHold={() => setDeleteTarget(notif)}>
                 <div
-                  key={notif.id}
                   data-testid={`notification-item-${notif.id}`}
                   className={`flex items-start gap-4 p-4 rounded-2xl border transition-all ${config.bg} ${
                     !notif.isRead
@@ -418,12 +439,44 @@ export default function Notifications() {
                       </span>
                     </div>
                   </div>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="shrink-0 h-8 w-8 text-muted-foreground hover:text-destructive"
+                    aria-label="Delete notification"
+                    data-testid={`button-delete-notification-${notif.id}`}
+                    onClick={() => setDeleteTarget(notif)}
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </Button>
                 </div>
+                </NotificationHoldTarget>
               );
             })}
+            {visibleCount < notifications.length && (
+              <Button variant="outline" className="w-full" data-testid="button-show-more-notifications" onClick={() => setVisibleCount((count) => count + 12)}>
+                Show More
+              </Button>
+            )}
           </div>
         )}
       </div>
+      <AlertDialog open={deleteTarget !== null} onOpenChange={(open) => { if (!open && !deleteNotification.isPending) setDeleteTarget(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete notification?</AlertDialogTitle>
+            <AlertDialogDescription>This permanently deletes this notification only, not its related student, payment, or result.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <p className="text-sm break-words">{deleteTarget?.message}</p>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleteNotification.isPending}>Cancel</AlertDialogCancel>
+            <AlertDialogAction disabled={deleteNotification.isPending} className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={(event) => { event.preventDefault(); if (deleteTarget) deleteNotification.mutate(deleteTarget.id); }}>
+              {deleteNotification.isPending ? "Deleting…" : "Delete notification"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <MobileNav />
     </div>

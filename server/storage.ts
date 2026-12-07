@@ -116,7 +116,8 @@ export interface IStorage {
   getPublishedModelTestGroupIds(): Promise<string[]>;
 
   // Notifications
-  getNotifications(limit?: number): Promise<Notification[]>;
+  getNotifications(): Promise<Notification[]>;
+  deleteNotification(id: number): Promise<boolean>;
   createNotification(message: string, type: string): Promise<Notification>;
   markAllNotificationsRead(): Promise<void>;
   getUnreadNotificationCount(): Promise<number>;
@@ -728,10 +729,14 @@ export class DatabaseStorage implements IStorage {
     return published.map(d => d.groupId);
   }
 
-  async getNotifications(limit = 20): Promise<Notification[]> {
+  async getNotifications(): Promise<Notification[]> {
     return await db.select().from(notifications)
-      .orderBy(desc(notifications.createdAt))
-      .limit(limit);
+      .orderBy(desc(notifications.createdAt), desc(notifications.id));
+  }
+
+  async deleteNotification(id: number): Promise<boolean> {
+    const deleted = await db.delete(notifications).where(eq(notifications.id, id)).returning({ id: notifications.id });
+    return deleted.length > 0;
   }
 
   async createNotification(message: string, type: string): Promise<Notification> {

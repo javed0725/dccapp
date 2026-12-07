@@ -747,9 +747,15 @@ export async function registerRoutes(
   app.delete(api.students.delete.path, async (req, res) => {
     if (!requireAdmin(req, res)) return;
     try {
-      await storage.deleteStudent(Number(req.params.id));
+      const id = Number(req.params.id);
+      if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ message: "Invalid student id" });
+      if (!await storage.getStudent(id)) return res.status(404).json({ message: "Student not found" });
+      await storage.deleteStudent(id);
       res.sendStatus(204);
-    } catch (err) {
+    } catch (err: any) {
+      if (err?.code === "23503" || err?.cause?.code === "23503") {
+        return res.status(409).json({ message: "This student has linked payments, results, or other records. Remove those records through their respective pages before deleting this admission." });
+      }
       res.status(500).json({ message: "Internal server error" });
     }
   });
@@ -2391,8 +2397,20 @@ export async function registerRoutes(
   // Notification API routes
   app.get("/api/notifications", async (req, res) => {
     if (!requireAdmin(req, res)) return;
-    const notifs = await storage.getNotifications(20);
+    const notifs = await storage.getNotifications();
     res.json(notifs);
+  });
+
+  app.delete("/api/notifications/:id", async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ message: "Invalid notification id" });
+    try {
+      if (!await storage.deleteNotification(id)) return res.status(404).json({ message: "Notification not found" });
+      res.sendStatus(204);
+    } catch {
+      res.status(500).json({ message: "Could not delete notification" });
+    }
   });
 
   app.get("/api/notifications/unread-count", async (req, res) => {
