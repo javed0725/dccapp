@@ -7,13 +7,14 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, Dialog
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
+import { admissionFeeSchema } from "@shared/admission";
 import { insertStudentSchema } from "@/lib/schemas";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
 import { UserPlus, CheckCircle2, GraduationCap, RefreshCw, Phone, BadgeCheck, Users, Printer, Download } from "lucide-react";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, fetchWithTimeout, queryClient } from "@/lib/queryClient";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { type AdmissionOption, type User } from "@/lib/schemas";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
@@ -31,6 +32,7 @@ import { getLandingAddress } from "@/lib/landing-settings";
 const studentFormSchema = insertStudentSchema.extend({
   batchId: z.coerce.number().min(1, "Select a batch"),
   mobileNumber: z.string().optional(),
+  admissionFee: z.coerce.number().pipe(admissionFeeSchema),
 });
 
 type AdmissionReceiptQrState = AdmissionReceiptQrImages & {
@@ -46,12 +48,23 @@ export default function Admission() {
   const [studentSuggestionsOpen, setStudentSuggestionsOpen] = useState(false);
   const [admittingTeacherIsSelf, setAdmittingTeacherIsSelf] = useState(true);
   const [admittingTeacherId, setAdmittingTeacherId] = useState("");
+  const [idManuallyEdited, setIdManuallyEdited] = useState(false);
   const studentNameSuggestionsRef = useRef<HTMLDivElement>(null);
   const { data: batches } = useBatches();
   const { data: students, refetch: refetchStudents } = useStudents();
   const admissionMutation = useMutation({
     mutationFn: async (data: Record<string, unknown>) => {
-      const response = await apiRequest("POST", "/api/students", data);
+      // Do not automatically replay an admission/charge after an uncertain network timeout.
+      const response = await fetchWithTimeout("/api/students", {
+        method: "POST", credentials: "include", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      }, 30000).catch(() => {
+        throw new Error("The connection was interrupted. Check the student list and collection before retrying; the admission may already have completed.");
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.message || "Could not confirm admission.");
+      }
       return response.json();
     },
   });
@@ -80,7 +93,7 @@ export default function Admission() {
 
   const form = useForm<z.infer<typeof studentFormSchema>>({
     resolver: zodResolver(studentFormSchema),
-    defaultValues: { name: "", batchId: 0, mobileNumber: "", studentCustomId: "", school: "", academicGroup: "", shift: "" },
+    defaultValues: { name: "", batchId: 0, mobileNumber: "", studentCustomId: "", school: "", academicGroup: "", shift: "", admissionFee: 100 },
   });
 
   const { data: admissionOptions = [] } = useQuery<AdmissionOption[]>({
@@ -88,6 +101,20 @@ export default function Admission() {
     enabled: isTeacher,
   });
   const selectedBatchId = Number(form.watch("batchId"));
+  const nextId = useQuery<{ studentCustomId: string | null; classCode: string | null }>({
+    queryKey: ["/api/batches", selectedBatchId, "next-student-id"],
+    queryFn: async () => {
+      const response = await apiRequest("GET", `/api/batches/${selectedBatchId}/next-student-id`);
+      return response.json();
+    },
+    enabled: open && selectedBatchId > 0 && selectedExistingStudentId === null,
+    staleTime: 0,
+  });
+  useEffect(() => {
+    if (selectedExistingStudentId === null && !idManuallyEdited && nextId.data) {
+      form.setValue("studentCustomId", nextId.data.studentCustomId ?? "");
+    }
+  }, [nextId.data, idManuallyEdited, selectedExistingStudentId, form]);
   const studentNameQuery = String(form.watch("name") || "").trim().toLocaleLowerCase();
   const existingStudentSuggestions = selectedBatchId > 0 && studentNameQuery
     ? ((students as any[] | undefined) ?? [])
@@ -187,6 +214,7 @@ export default function Admission() {
     const handleSuccess = async (student: any) => {
         setOpen(false);
         form.reset();
+        setIdManuallyEdited(false);
         setSelectedExistingStudentId(null);
         setStudentSuggestionsOpen(false);
         setAdmittingTeacherIsSelf(true);
@@ -196,6 +224,10 @@ export default function Admission() {
         queryClient.invalidateQueries({ queryKey: ["/api/admission-events"] });
         queryClient.invalidateQueries({ queryKey: ["/api/notifications"] });
         queryClient.invalidateQueries({ queryKey: ["/api/notifications/unread-count"] });
+        queryClient.invalidateQueries({ queryKey: ["/api/incomes"] });
+        queryClient.invalidateQueries({ queryKey: ["/api/collections"] });
+        queryClient.invalidateQueries({ queryKey: ["/api/collections/me"] });
+        queryClient.invalidateQueries({ queryKey: ["/api/collections/me/details"] });
         let receiptSettings = siteSettings;
          let contactData = receiptContacts;
          const [freshSettings, freshContacts] = await Promise.all([
@@ -239,6 +271,7 @@ export default function Admission() {
     admissionMutation.mutate({
       ...submittedValues,
       admittedByUserId: Number(admittingTeacherId),
+      autoGenerateId: !reAdmission && !idManuallyEdited,
       ...(selectedExistingStudentId !== null ? { existingStudentId: selectedExistingStudentId } : {}),
     }, { onSuccess: handleSuccess, onError: handleError });
   }
@@ -344,6 +377,7 @@ export default function Admission() {
                   if (!isOpen) {
                     setStudentSuggestionsOpen(false);
                     form.reset();
+                    setIdManuallyEdited(false);
                     setSelectedExistingStudentId(null);
                     setAdmittingTeacherIsSelf(true);
                     setAdmittingTeacherId(user?.id ? String(user.id) : "");
@@ -355,7 +389,7 @@ export default function Admission() {
                     Start Admission Process
                   </Button>
                 </DialogTrigger>
-                <DialogContent className="sm:max-w-[425px]">
+                <DialogContent className="sm:max-w-[425px] max-h-[90dvh] overflow-y-auto">
                   <DialogHeader>
                     <DialogTitle>Student Admission Form</DialogTitle>
                     <DialogDescription>Enter the student's information below.</DialogDescription>
@@ -373,6 +407,7 @@ export default function Admission() {
                                 field.onChange(value);
                                 setStudentSuggestionsOpen(false);
                                 if (selectedExistingStudentId !== null) return;
+                                setIdManuallyEdited(false);
                                 form.setValue("name", "");
                                 form.setValue("studentCustomId", "");
                                 form.setValue("mobileNumber", "");
@@ -435,6 +470,7 @@ export default function Admission() {
                                   }}
                                   onChange={(event) => {
                                     field.onChange(event);
+                                    if (selectedExistingStudentId !== null) setIdManuallyEdited(false);
                                     setSelectedExistingStudentId(null);
                                     setStudentSuggestionsOpen(Boolean(event.target.value.trim()));
                                   }}
@@ -495,12 +531,21 @@ export default function Admission() {
                             <FormLabel>Student ID / Registration Number</FormLabel>
                             <FormControl>
                               <Input
-                                placeholder="Optional"
+                                placeholder={nextId.isFetching ? "Finding next ID…" : "Enter registration ID"}
                                 {...field}
                                 value={field.value ?? ""}
                                 readOnly={selectedExistingStudentId !== null}
+                                onChange={(event) => { field.onChange(event); setIdManuallyEdited(true); }}
                               />
                             </FormControl>
+                            {selectedExistingStudentId === null && (
+                              <p className="text-xs text-muted-foreground">
+                                {nextId.isError ? "Could not load the next ID. Retry or enter an ID manually."
+                                  : nextId.data?.classCode
+                                    ? nextId.data.studentCustomId ? `Class code ${nextId.data.classCode} + next serial. You may override this ID.` : "All 99 serials are used. Change the class code or enter a unique ID manually."
+                                    : "Set a 4-digit class code in Manage Data to generate IDs, or enter an ID manually."}
+                              </p>
+                            )}
                             <FormMessage />
                           </FormItem>
                         )}
@@ -596,6 +641,14 @@ export default function Admission() {
                           )}
                         />
                       </div>
+                      <FormField control={form.control} name="admissionFee" render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>Admission Fee (BDT)</FormLabel>
+                          <FormControl><Input type="number" min="0" max="1000000" step="1" {...field} /></FormControl>
+                          <p className="text-xs text-muted-foreground">Added to the selected admitting teacher's daily collection. Enter 0 to waive the fee.</p>
+                          <FormMessage />
+                        </FormItem>
+                      )} />
                       <FormItem>
                         <div className="flex items-center justify-between gap-3">
                           <FormLabel>Admitting Teacher</FormLabel>

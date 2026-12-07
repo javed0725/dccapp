@@ -20,6 +20,7 @@ import { api } from "../shared/routes.js";
 import { z } from "zod";
 import { setupAuth } from "./auth/auth.js";
 import bcrypt from "bcryptjs";
+import { batchDetailsSchema, admissionFeeSchema, AdmissionInputError } from "../shared/admission.js";
 import { execSync } from "child_process";
 import { renderAttendancePdf } from "./attendance-pdf.js";
 import {
@@ -462,9 +463,39 @@ export async function registerRoutes(
           field: err.errors[0].path.join('.'),
         });
       } else {
+        if ((err as any)?.code === "23505" || (err as any)?.cause?.code === "23505") {
+          return res.status(409).json({ message: "This batch name or class code is already in use." });
+        }
         res.status(500).json({ message: "Internal server error" });
       }
     }
+  });
+
+  app.patch("/api/batches/:id", async (req, res) => {
+    if (!requireRoles(req, res, ["admin", "teacher"])) return;
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id < 1) return res.status(400).json({ message: "Invalid batch ID" });
+    try {
+      const input = batchDetailsSchema.parse(req.body);
+      const batch = await storage.updateBatch(id, input);
+      if (!batch) return res.status(404).json({ message: "Batch not found" });
+      return res.json(batch);
+    } catch (err: any) {
+      if (err instanceof z.ZodError) return res.status(400).json({ message: err.errors[0].message });
+      if (err.code === "23505" || err.cause?.code === "23505") {
+        return res.status(409).json({ message: "This batch name or class code is already in use." });
+      }
+      return res.status(500).json({ message: "Could not update batch" });
+    }
+  });
+
+  app.get("/api/batches/:id/next-student-id", async (req, res) => {
+    if (!requireRoles(req, res, ["admin", "teacher"])) return;
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id < 1) return res.status(400).json({ message: "Invalid batch ID" });
+    const result = await storage.getNextAdmissionId(id);
+    if (!result) return res.status(404).json({ message: "Batch not found" });
+    return res.json(result);
   });
 
   app.delete(api.batches.delete.path, async (req, res) => {
@@ -677,9 +708,11 @@ export async function registerRoutes(
         studentCustomId: req.body.studentCustomId || null
       };
       const studentInput = api.students.create.input.parse(payload);
-      const { existingStudentId, admittedByUserId } = z.object({
+      const { existingStudentId, admittedByUserId, autoGenerateId, admissionFee } = z.object({
         existingStudentId: z.number().int().positive().optional(),
         admittedByUserId: z.number().int().positive().optional(),
+        autoGenerateId: z.boolean().optional().default(false),
+        admissionFee: admissionFeeSchema.optional().default(0),
       }).parse(req.body);
       const recorder = req.user as any;
       const admittingStaff = admittedByUserId ? await storage.getUser(admittedByUserId) : recorder;
@@ -689,16 +722,17 @@ export async function registerRoutes(
       if (existingStudentId && !await storage.getStudent(existingStudentId)) {
         return res.status(404).json({ message: "The selected existing student was not found." });
       }
-      const passwordHash = !existingStudentId && studentInput.studentCustomId
+      const passwordHash = !existingStudentId && (studentInput.studentCustomId || autoGenerateId)
         ? await bcrypt.hash("password123", 10) : undefined;
       const { student, event } = await storage.admitStudent(
         studentInput, recorder.id, admittingStaff.name || admittingStaff.username,
-        existingStudentId, passwordHash,
+        existingStudentId, passwordHash, { autoGenerateId, admissionFee, admittedByUserId: admittingStaff.id },
       );
       res.status(201).json({
         ...student, admissionEventDate: event.admittedAt, admittingTeacherName: event.admittedByName,
       });
     } catch (err) {
+      if (err instanceof AdmissionInputError) return res.status(400).json({ message: err.message });
       if (err instanceof z.ZodError) {
         console.error("Zod Validation Error in api.students.create:", JSON.stringify(err.errors, null, 2));
         res.status(400).json({

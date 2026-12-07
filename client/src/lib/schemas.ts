@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { batchDetailsSchema } from "@shared/admission";
 
 // Type definitions for data objects
 export interface User {
@@ -16,6 +17,7 @@ export interface User {
 export interface Batch {
   id: number;
   name: string;
+  classCode: string | null;
 }
 
 export interface AdmissionOption {
@@ -81,9 +83,7 @@ export interface Result {
 }
 
 // Zod validation schemas (client-safe, no Drizzle dependency)
-export const insertBatchSchema = z.object({
-  name: z.string().min(1, "Batch name is required"),
-});
+export const insertBatchSchema = batchDetailsSchema;
 
 export const insertStudentSchema = z.object({
   name: z.string().min(1, "Student name is required"),

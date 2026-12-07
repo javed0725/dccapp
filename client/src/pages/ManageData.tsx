@@ -20,6 +20,7 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { ClassRoutineManager } from "@/components/ClassRoutineManager";
+import { BatchEditor } from "@/components/BatchEditor";
 import { AdmissionOptionsManager } from "@/components/AdmissionOptionsManager";
 import { SubjectMasterManager } from "@/components/SubjectMasterManager";
 import { Link } from "wouter";
@@ -59,7 +60,7 @@ export default function ManageData() {
 
   const batchForm = useForm<z.infer<typeof insertBatchSchema>>({
     resolver: zodResolver(insertBatchSchema),
-    defaultValues: { name: "" },
+    defaultValues: { name: "", classCode: "" },
   });
 
   const studentForm = useForm<z.infer<typeof studentFormSchema>>({
@@ -139,6 +140,7 @@ export default function ManageData() {
         batchForm.reset();
         toast({ title: "Batch added successfully" });
       },
+      onError: (e: Error) => toast({ variant: "destructive", title: "Could not add batch", description: e.message }),
     });
   };
 
@@ -260,19 +262,25 @@ export default function ManageData() {
                 </CardHeader>
                 <CardContent>
                   <Form {...batchForm}>
-                    <form onSubmit={batchForm.handleSubmit(onBatchSubmit)} className="flex gap-4">
+                    <form onSubmit={batchForm.handleSubmit(onBatchSubmit)} className="flex flex-wrap items-start gap-3">
                       <FormField
                         control={batchForm.control}
                         name="name"
                         render={({ field }) => (
                           <FormItem className="flex-1">
                             <FormControl>
-                              <Input placeholder="e.g. HSC 2026" {...field} />
+                              <Input aria-label="New batch name" placeholder="e.g. HSC 2026" {...field} />
                             </FormControl>
                             <FormMessage />
                           </FormItem>
                         )}
                       />
+                      <FormField control={batchForm.control} name="classCode" render={({ field }) => (
+                        <FormItem className="w-32">
+                          <FormControl><Input aria-label="New batch class code" placeholder="Class code" inputMode="numeric" maxLength={4} {...field} value={field.value ?? ""} /></FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )} />
                       <Button type="submit" disabled={createBatch.isPending}>
                         <Plus className="w-4 h-4 mr-2" /> Add
                       </Button>
@@ -290,14 +298,17 @@ export default function ManageData() {
                     <TableHeader>
                       <TableRow>
                         <TableHead>Batch Name</TableHead>
-                        <TableHead className="w-[50px]"></TableHead>
+                        <TableHead>Class Code</TableHead>
+                        <TableHead className="w-[100px]">Actions</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
                       {batches?.map((batch) => (
                         <TableRow key={batch.id}>
                           <TableCell className="font-medium">{batch.name}</TableCell>
+                          <TableCell className="font-mono">{batch.classCode || "Not set"}</TableCell>
                           <TableCell>
+                            <BatchEditor batch={batch} />
                             <Button
                               variant="ghost"
                               size="icon"

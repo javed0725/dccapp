@@ -3,6 +3,7 @@ import { createInsertSchema } from "drizzle-zod";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import type { QuestionBankContent, QuestionBankKind } from "./question-bank.js";
+import { batchDetailsSchema } from "./admission.js";
 
 export const users = pgTable("users", {
   id: serial("id").primaryKey(),
@@ -20,6 +21,7 @@ export const users = pgTable("users", {
 export const batches = pgTable("batches", {
   id: serial("id").primaryKey(),
   name: text("name").notNull().unique(),
+  classCode: text("class_code").unique(),
 });
 
 export const admissionOptions = pgTable("admission_options", {
@@ -316,7 +318,7 @@ export type ZktecoLog = typeof zktecoLogs.$inferSelect;
 export type InsertZktecoLog = typeof zktecoLogs.$inferInsert;
 
 export const insertUserSchema = createInsertSchema(users).omit({ id: true });
-export const insertBatchSchema = createInsertSchema(batches).omit({ id: true });
+export const insertBatchSchema = batchDetailsSchema;
 export const admissionOptionTypes = ["school", "group", "shift"] as const;
 export const insertAdmissionOptionSchema = createInsertSchema(admissionOptions)
   .omit({ id: true, createdAt: true })

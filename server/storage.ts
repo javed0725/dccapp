@@ -25,6 +25,7 @@ import {
 } from "../shared/schema.js";
 import { eq, desc, asc, inArray, sql, and, gte, lte } from "drizzle-orm";
 import { enrichPaymentNotifications } from "../shared/payment-notifications.js";
+import { ADMISSION_FEE_MONTH, AdmissionInputError, nextAdmissionId } from "../shared/admission.js";
 
 function removePassword<T extends User | null | undefined>(user: T) {
   if (!user) return user;
@@ -41,6 +42,8 @@ export interface IStorage {
   
   getBatches(): Promise<Batch[]>;
   createBatch(batch: InsertBatch): Promise<Batch>;
+  updateBatch(id: number, batch: InsertBatch): Promise<Batch | undefined>;
+  getNextAdmissionId(batchId: number): Promise<{ studentCustomId: string | null; classCode: string | null } | undefined>;
   deleteBatch(id: number): Promise<void>;
   getAdmissionOptions(): Promise<AdmissionOption[]>;
   createAdmissionOption(data: InsertAdmissionOption): Promise<AdmissionOption>;
@@ -54,7 +57,7 @@ export interface IStorage {
   getStudent(id: number): Promise<Student | undefined>;
   getStudents(): Promise<any[]>;
   createStudent(student: InsertStudent): Promise<Student>;
-  admitStudent(data: InsertStudent, recordedByUserId: number, admittedByName: string, existingStudentId?: number, passwordHash?: string): Promise<{ student: Student; event: AdmissionEvent }>;
+  admitStudent(data: InsertStudent, recordedByUserId: number, admittedByName: string, existingStudentId?: number, passwordHash?: string, options?: { autoGenerateId: boolean; admissionFee: number; admittedByUserId: number }): Promise<{ student: Student; event: AdmissionEvent }>;
   getAdmissionEvents(): Promise<AdmissionEvent[]>;
   deleteAdmissionEvent(id: number): Promise<boolean>;
   updateStudent(id: number, data: Partial<Student>): Promise<Student>;
@@ -182,6 +185,19 @@ export class DatabaseStorage implements IStorage {
     return batch;
   }
 
+  async updateBatch(id: number, data: InsertBatch): Promise<Batch | undefined> {
+    const [batch] = await db.update(batches).set(data).where(eq(batches.id, id)).returning();
+    return batch;
+  }
+
+  async getNextAdmissionId(batchId: number) {
+    const [batch] = await db.select().from(batches).where(eq(batches.id, batchId));
+    if (!batch) return undefined;
+    const ids = await db.select({ value: students.studentCustomId }).from(students);
+    const accounts = await db.select({ value: users.username }).from(users);
+    return { classCode: batch.classCode, studentCustomId: nextAdmissionId(batch.classCode, [...ids, ...accounts].map((row) => row.value)) };
+  }
+
   async getAdmissionOptions(): Promise<AdmissionOption[]> {
     return db.select().from(admissionOptions).orderBy(asc(admissionOptions.type), asc(admissionOptions.name));
   }
@@ -224,8 +240,19 @@ export class DatabaseStorage implements IStorage {
     return student;
   }
 
-  async admitStudent(data: InsertStudent, recordedByUserId: number, admittedByName: string, existingStudentId?: number, passwordHash?: string) {
+  async admitStudent(data: InsertStudent, recordedByUserId: number, admittedByName: string, existingStudentId?: number, passwordHash?: string, options?: { autoGenerateId: boolean; admissionFee: number; admittedByUserId: number }) {
     return db.transaction(async (tx) => {
+      // Serialize automatic allocations and batch edits for this batch.
+      const [batch] = await tx.select().from(batches).where(eq(batches.id, data.batchId)).for("update");
+      if (!batch) throw new AdmissionInputError("Class / batch not found");
+      let registration = data.studentCustomId;
+      if (!existingStudentId && options?.autoGenerateId) {
+        if (!batch.classCode) throw new AdmissionInputError("Set this batch's 4-digit class code in Manage Data, or enter a registration ID manually.");
+        const ids = await tx.select({ value: students.studentCustomId }).from(students);
+        const accounts = await tx.select({ value: users.username }).from(users);
+        registration = nextAdmissionId(batch.classCode, [...ids, ...accounts].map((row) => row.value));
+        if (!registration) throw new AdmissionInputError("All 99 registration serials for this class code have been used. Choose a new class code or enter a unique ID manually.");
+      }
       let student: Student;
       if (existingStudentId) {
         const [existing] = await tx.select().from(students).where(eq(students.id, existingStudentId)).for("update");
@@ -235,7 +262,7 @@ export class DatabaseStorage implements IStorage {
         [student] = await tx.update(students).set({ ...profile, isActive: true })
           .where(eq(students.id, existingStudentId)).returning();
       } else {
-        [student] = await tx.insert(students).values({ ...data, addedByUserId: recordedByUserId }).returning();
+        [student] = await tx.insert(students).values({ ...data, studentCustomId: registration, addedByUserId: recordedByUserId }).returning();
         if (student.studentCustomId) {
           if (!passwordHash) throw new Error("Student account password was not prepared");
           const [account] = await tx.insert(users).values({
@@ -244,16 +271,26 @@ export class DatabaseStorage implements IStorage {
           [student] = await tx.update(students).set({ userId: account.id }).where(eq(students.id, student.id)).returning();
         }
       }
-      const [batch] = await tx.select().from(batches).where(eq(batches.id, student.batchId));
-      if (!batch) throw new Error("Class / batch not found");
       const [event] = await tx.insert(admissionEvents).values({
         studentId: student.id, studentName: student.name, studentCustomId: student.studentCustomId,
         batchName: batch.name, kind: existingStudentId ? "readmission" : "admission",
         admittedByName, recordedByUserId,
       }).returning();
+      const fee = options?.admissionFee ?? 0;
+      if (fee > 0 && options) {
+        // Same transaction as the student, login and event: never partially charge.
+        await tx.insert(incomes).values({
+          studentId: student.id, batchId: student.batchId, month: ADMISSION_FEE_MONTH,
+          amount: fee, recordedBy: recordedByUserId, receivedByUserId: options.admittedByUserId,
+          addedBy: admittedByName, status: "Pending",
+        });
+        await tx.insert(collectionTracking).values({ userId: options.admittedByUserId, runningCollection: fee })
+          .onConflictDoUpdate({ target: collectionTracking.userId,
+            set: { runningCollection: sql`${collectionTracking.runningCollection} + ${fee}` } });
+      }
       await tx.insert(notifications).values({
         type: "admission",
-        message: `${existingStudentId ? "Student" : "New student"} ${student.name} ${existingStudentId ? "re-admitted" : "admitted"} to ${batch.name}. Admitted by: ${admittedByName}.`,
+        message: `${existingStudentId ? "Student" : "New student"} ${student.name} ${existingStudentId ? "re-admitted" : "admitted"} to ${batch.name}. Admitted by: ${admittedByName}.${fee > 0 ? ` Admission fee: ৳${fee}. Collected by: ${admittedByName}.` : ""}`,
       });
       return { student, event };
     });
