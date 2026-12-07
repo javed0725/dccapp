@@ -99,7 +99,7 @@ type CollectionRow = {
   user: { id: number; name: string | null; username: string; teacherId: string | null };
 };
 
-function CollectionSummaryPanel() {
+export function CollectionSummaryPanel() {
   const { toast } = useToast();
   const [expandedUserId, setExpandedUserId] = useState<number | null>(null);
 
@@ -329,12 +329,6 @@ export default function Notifications() {
 
   return (
     <div className="max-w-2xl mx-auto space-y-8">
-
-      {/* ── Collection Summary Panel (admin only, always shown) ── */}
-      <CollectionSummaryPanel />
-
-      {/* ── Divider ── */}
-      <div className="border-t border-border" />
 
       {/* ── Notifications ── */}
       <div className="space-y-4">

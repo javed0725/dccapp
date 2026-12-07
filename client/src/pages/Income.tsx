@@ -20,6 +20,7 @@ import { useToast } from "@/hooks/use-toast";
 import { format } from "date-fns";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { CollectionSummaryPanel } from "@/pages/Notifications";
 
 const MONTHS = [
   "January", "February", "March", "April", "May", "June",
@@ -539,6 +540,8 @@ export default function Income() {
         }
     >
         <div className="space-y-4">
+            {isAdmin && <CollectionSummaryPanel />}
+
             {/* Teacher Collection Box */}
             {isTeacher && (
               <div className="rounded-2xl border border-blue-200 bg-gradient-to-r from-blue-600 to-blue-500 shadow-lg overflow-hidden"
